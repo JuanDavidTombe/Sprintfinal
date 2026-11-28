@@ -4,39 +4,33 @@ export interface RolePermissions {
   can?: string[];
 }
 
+export type UserRole =
+  | 'ADMINISTRADOR'
+  | 'SUPERVISOR_LOGISTICO'
+  | 'SUPERVISOR_PRODUCCION'
+  | 'CONTADOR'
+  | 'OPERARIO_BODEGA'
+  | 'TRANSPORTISTA';
+
 export interface User {
   id: number | string;
   name: string;
   email: string;
-  role?: string;
+  role?: UserRole | string;
   role_label?: string;
   role_permissions?: RolePermissions;
   identity_document?: string;
   employee_code?: string;
   phone?: string;
+  vehicle?: string | null;
   photo_url?: string | null;
   status?: string;
+  is_active?: boolean;
 }
 
 export interface LoginResponse {
   token?: string;
   user?: User;
-}
-
-export type RegistrableRole =
-  | 'OPERARIO_LOGISTICO'
-  | 'SUPERVISOR_PRODUCCION'
-  | 'CONTADOR'
-  | 'TRANSPORTISTA';
-
-export interface RegisterPayload {
-  name: string;
-  identity_document: string;
-  email: string;
-  phone: string;
-  password: string;
-  password_confirmation: string;
-  role: RegistrableRole;
 }
 
 export interface Kpis {
@@ -90,8 +84,8 @@ export interface RouteStop {
   order_id: number;
   client_name?: string | null;
   destination?: string | null;
-  latitude: number;
-  longitude: number;
+  latitude?: number | null;
+  longitude?: number | null;
   status?: string;
   payment_status?: string;
   amount: number | string;
@@ -100,6 +94,7 @@ export interface RouteStop {
 export interface DeliveryRoute {
   id: number;
   route_code: string;
+  delivery_zone?: string | null;
   destination?: string | null;
   origin_label?: string | null;
   origin_lat?: number | null;
@@ -133,16 +128,37 @@ export interface RouteSummary {
 export interface OrderRouteRef {
   id: number;
   route_code?: string;
+  delivery_zone?: string | null;
   destination?: string | null;
+}
+
+export interface OrderClientRef {
+  id: number;
+  business_name?: string | null;
+  phone_whatsapp?: string | null;
+  delivery_zone?: string | null;
+  address?: string | null;
 }
 
 export interface DeliveryOrderItem {
   id: number | string;
+  order_item_id?: number;
+  ingredient_id?: number;
   name: string;
   quantity: number;
+  quantity_ordered?: number;
+  quantity_dispatched?: number;
+  quantity_delivered?: number;
   unit: string;
   unit_price: number;
   total_price: number;
+  subtotal?: number;
+  ingredient?: {
+    id: number;
+    name: string;
+    sku?: string | null;
+    unit?: string | null;
+  } | null;
   rejected_quantity?: number;
   rejection_reason?: string;
   confirmed?: boolean;
@@ -150,15 +166,18 @@ export interface DeliveryOrderItem {
 
 export interface DeliveryOrder {
   id: number;
+  order_number?: string;
   route_id?: number | null;
   driver_id?: number | null;
+  client_id?: number | null;
   client_name?: string | null;
   destination?: string | null;
+  delivery_zone?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   status?: string;
   status_label?: string;
-  payment_method?: 'cash' | 'qr' | null;
+  payment_method?: PaymentMethod | null;
   payment_status?: string;
   payment_status_label?: string;
   amount?: number | string;
@@ -166,29 +185,43 @@ export interface DeliveryOrder {
   adjusted_amount?: number | string;
   received_amount?: number | string | null;
   change_due?: number | string | null;
+  bank_reference?: string | null;
   route?: OrderRouteRef | null;
+  client?: OrderClientRef | null;
   items?: DeliveryOrderItem[];
   pod_photo_uri?: string | null;
+  pod_photo_url?: string | null;
   transfer_receipt_uri?: string | null;
+  transfer_proof_url?: string | null;
+  signature_base64?: string | null;
+  signature_url?: string | null;
   signature_captured?: boolean | null;
 }
 
-export type PaymentMethod = 'cash' | 'qr';
+export type PaymentMethod = 'cash' | 'qr' | 'transfer' | 'credit';
 
 export type IncidentType =
+  | 'SOS_ALERT'
+  | 'DAMAGED_GOODS'
+  | 'CLIENT_REJECTED'
+  | 'DELAY'
+  | 'NO_SHOW'
+  | 'WRONG_ADDRESS'
+  | 'TRAFFIC'
   | 'CLIENT_NOT_FOUND'
   | 'VEHICLE_BREAKDOWN'
-  | 'WRONG_ADDRESS'
   | 'OTHER';
 
 export interface DeliveryIncident {
   id: number;
-  order_id?: number;
+  order_id?: number | null;
   route_id?: number | null;
   driver_id?: number | null;
   type?: IncidentType | string;
   type_label?: string;
   description?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   status?: 'OPEN' | 'RESOLVED' | string;
   status_label?: string;
   severity?: string;

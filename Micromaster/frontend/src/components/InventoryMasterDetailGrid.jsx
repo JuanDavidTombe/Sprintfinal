@@ -68,39 +68,43 @@ export default function InventoryMasterDetailGrid({
     });
   }, [items, search, statusFilter]);
 
-  const totalValue = useMemo(() => {
-    return filteredItems.reduce((acc, it) => acc + (Number(it.total_value) || 0), 0);
+  const totalAvailableValue = useMemo(() => {
+    return filteredItems.reduce((acc, it) => acc + (Number(it.value_available ?? it.total_value) || 0), 0);
+  }, [filteredItems]);
+
+  const totalQuarantinedValue = useMemo(() => {
+    return filteredItems.reduce((acc, it) => acc + (Number(it.value_quarantined) || 0), 0);
   }, [filteredItems]);
 
   const allExpanded = filteredItems.length > 0 && expandedIds.size === filteredItems.length;
 
   return (
-    <div className="bg-white/90 rounded-3xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
+    <div className="bg-mm-surface rounded-xl border border-mm-border p-4 sm:p-5 space-y-4">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-              <AppIcon name="table" className="text-slate-700"  aria-hidden="true" />
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-base sm:text-lg font-extrabold text-mm-text flex items-center gap-2">
+              <AppIcon name="table" className="text-mm-primary" aria-hidden="true" />
               Inventario Físico & Lotes FEFO (Maestro-Detalle)
             </h2>
-            <span className="hidden sm:inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+            <span className="hidden sm:inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-mm-bg text-mm-text-secondary border border-mm-border">
               Acordeón FEFO
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-mm-text-muted mt-0.5">
             Información macro por insumo con desglose expansible de lotes físicos ordenados por vencimiento
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 text-xs">
+          <div className="inline-flex rounded-lg bg-mm-bg p-1 border border-mm-border text-xs">
             <button
               type="button"
               onClick={() => setStatusFilter('all')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
                 statusFilter === 'all'
-                  ? 'bg-white text-slate-900 shadow-sm font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-mm-primary text-white font-bold'
+                  : 'text-mm-text-secondary hover:text-mm-text'
               }`}
             >
               Todos ({items.length})
@@ -108,10 +112,10 @@ export default function InventoryMasterDetailGrid({
             <button
               type="button"
               onClick={() => setStatusFilter('alerts')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition-all flex items-center gap-1 ${
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1 ${
                 statusFilter === 'alerts'
-                  ? 'bg-amber-100 text-amber-900 shadow-sm font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-amber-100 text-amber-900 font-bold'
+                  : 'text-mm-text-secondary hover:text-mm-text'
               }`}
             >
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
@@ -120,10 +124,10 @@ export default function InventoryMasterDetailGrid({
             <button
               type="button"
               onClick={() => setStatusFilter('optimal')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition-all flex items-center gap-1 ${
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1 ${
                 statusFilter === 'optimal'
-                  ? 'bg-emerald-100 text-emerald-900 shadow-sm font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-emerald-100 text-emerald-900 font-bold'
+                  : 'text-mm-text-secondary hover:text-mm-text'
               }`}
             >
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -134,43 +138,43 @@ export default function InventoryMasterDetailGrid({
           <button
             type="button"
             onClick={toggleAll}
-            className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-all flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg border border-mm-border bg-mm-surface hover:bg-mm-bg text-mm-text-secondary text-xs font-semibold transition-colors flex items-center gap-1.5"
             title={allExpanded ? 'Colapsar todos los insumos' : 'Expandir todos los insumos'}
           >
-            <AppIcon name={allExpanded ? 'arrows-collapse' : 'arrows-expand'} className={`-${allExpanded ? 'arrows-collapse' : 'arrows-expand'} text-slate-500`}  aria-hidden="true" />
+            <AppIcon name={allExpanded ? 'chevron-up' : 'chevron-down'} size={13} className="text-mm-text-muted" aria-hidden="true" />
             <span>{allExpanded ? 'Colapsar Todo' : 'Expandir Todo'}</span>
           </button>
 
           <div className="relative">
-            <AppIcon name="search" className="absolute left-3 top-2.5 text-xs text-slate-400"  aria-hidden="true" />
+            <AppIcon name="search" size={13} className="absolute left-3 top-2.5 text-mm-text-muted" aria-hidden="true" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar insumo, lote o zona..."
-              className="pl-8 pr-3 py-1.5 rounded-xl text-xs border border-slate-200 bg-white w-48 sm:w-60 focus:ring-2 focus:ring-slate-900 outline-none transition-all placeholder:text-slate-400"
+              className="pl-8 pr-3 py-1.5 rounded-lg text-xs border border-mm-border bg-mm-surface w-48 sm:w-56 focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none placeholder:text-mm-text-muted"
             />
           </div>
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-2xl border border-slate-200">
+      <div className="overflow-x-auto rounded-xl border border-mm-border">
         <table className="w-full text-left text-sm border-collapse">
           <thead>
-            <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50/80">
-              <th className="py-3 px-4">Insumo</th>
-              <th className="py-3 px-3">Unidad</th>
-              <th className="py-3 px-3">Costo Unitario</th>
-              <th className="py-3 px-3">Stock Total</th>
-              <th className="py-3 px-3">Valor Total</th>
-              <th className="py-3 px-3">Estado Global</th>
-              <th className="py-3 px-4 text-right">Detalle</th>
+            <tr className="border-b border-mm-border text-[10px] font-bold uppercase tracking-wider text-mm-text-muted bg-mm-bg">
+              <th className="py-2.5 px-4">Insumo</th>
+              <th className="py-2.5 px-3">Unidad</th>
+              <th className="py-2.5 px-3">Costo Unitario</th>
+              <th className="py-2.5 px-3">Stock Total</th>
+              <th className="py-2.5 px-3">Valor Total</th>
+              <th className="py-2.5 px-3">Estado Global</th>
+              <th className="py-2.5 px-4 text-right">Detalle</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-mm-border/80">
             {loading && (
               <tr>
-                <td colSpan={7} className="py-12 text-center text-slate-400">
+                <td colSpan={7} className="py-12 text-center text-mm-text-muted">
                   <div className="inline-flex items-center gap-2 text-xs font-medium">
                     <span className="w-4 h-4 border-2 border-slate-300 border-t-slate-700 rounded-full animate-spin" />
                     Cargando inventario maestro y lotes FEFO...
@@ -181,7 +185,7 @@ export default function InventoryMasterDetailGrid({
 
             {!loading && filteredItems.length === 0 && (
               <tr>
-                <td colSpan={7} className="py-10 text-center text-slate-400 text-xs">
+                <td colSpan={7} className="py-10 text-center text-mm-text-muted text-xs">
                   <AppIcon name="inbox" className="text-2xl block mb-2 text-slate-300"  aria-hidden="true" />
                   No se encontraron insumos que coincidan con los filtros aplicados.
                 </td>
@@ -199,68 +203,68 @@ export default function InventoryMasterDetailGrid({
                       onClick={() => toggleExpand(item.id)}
                       className={`cursor-pointer transition-colors select-none ${
                         isExpanded
-                          ? 'bg-slate-100/90 font-medium'
-                          : 'hover:bg-slate-50/80 bg-white'
+                          ? 'bg-mm-surface-hover/90 font-medium'
+                          : 'hover:bg-mm-bg/80 bg-mm-surface'
                       }`}
                     >
-                      <td className="py-3.5 px-4 font-bold text-slate-900">
+                      <td className="py-3.5 px-4 font-bold text-mm-text">
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-slate-900">{item.name}</span>
-                          <span className="text-[10px] font-mono font-normal text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+                          <span className="text-sm font-bold text-mm-text">{item.name}</span>
+                          <span className="text-[10px] num-clean font-medium text-mm-text-secondary bg-mm-bg px-2 py-0.5 rounded-full border border-mm-border">
                             {batchesCount} {batchesCount === 1 ? 'lote' : 'lotes'}
                           </span>
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-3 text-xs uppercase font-semibold text-slate-500 font-mono">
+                      <td className="py-3.5 px-3 text-xs uppercase font-semibold text-mm-text-muted num-clean">
                         {item.unit}
                       </td>
 
-                      <td className="py-3.5 px-3 font-mono text-sm text-slate-700">
+                      <td className="py-3.5 px-3 num-clean font-medium text-sm text-mm-text-secondary">
                         {formatUnitCOP(item.cost_per_unit, item.unit)}
                       </td>
 
-                      <td className="py-3.5 px-3 font-mono font-bold text-sm text-slate-900">
+                      <td className="py-3.5 px-3 num-clean font-bold text-sm text-mm-text">
                         {Number(item.stock_total).toLocaleString('es-CO')}{' '}
-                        <span className="text-xs font-normal text-slate-500">{item.unit}</span>
+                        <span className="text-xs font-normal text-mm-text-muted">{item.unit}</span>
                       </td>
 
-                      <td className="py-3.5 px-3 font-mono font-bold text-sm text-slate-900">
-                        <span className="bg-lime-400/20 text-[#2D3F00] px-2.5 py-1 rounded-lg border border-lime-300/80 inline-block shadow-xs">
+                      <td className="py-3 px-3 num-clean font-bold text-sm text-mm-text">
+                        <span className="bg-mm-primary-soft text-mm-primary-hover px-2.5 py-0.5 rounded-md border border-mm-primary-border inline-block">
                           {formatCOP(item.total_value)}
                         </span>
                       </td>
 
-                      <td className="py-3.5 px-3">
+                      <td className="py-3 px-3">
                         {item.global_status_badge === 'red' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700 border border-red-200 whitespace-nowrap">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-600 animate-pulse" />
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse" />
                             {item.global_status_label}
                           </span>
                         ) : item.global_status_badge === 'amber' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                             {item.global_status_label}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100/80 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                             {item.global_status_label}
                           </span>
                         )}
                       </td>
 
-                      <td className="py-3.5 px-4 text-right">
+                      <td className="py-3 px-4 text-right">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             toggleExpand(item.id);
                           }}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                             isExpanded
-                              ? 'bg-slate-900 text-white shadow-sm'
-                              : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+                              ? 'bg-mm-primary text-white'
+                              : 'bg-mm-bg hover:bg-mm-surface-hover text-mm-text-secondary border border-mm-border'
                           }`}
                           title={isExpanded ? 'Ocultar desglose de lotes' : 'Ver desglose de lotes físicos FEFO'}
                         >
@@ -276,20 +280,20 @@ export default function InventoryMasterDetailGrid({
                     </tr>
 
                     {isExpanded && (
-                      <tr className="bg-slate-200/50 border-y border-slate-300">
+                      <tr className="bg-mm-bg border-y border-mm-border">
                         <td colSpan={7} className="p-3 sm:p-5">
-                          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-inner">
-                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-slate-100">
+                          <div className="bg-mm-surface rounded-2xl border border-mm-border p-4 shadow-inner">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-mm-border">
                               <div className="flex items-center gap-2">
-                                <AppIcon name="layers-half" className="text-slate-700 text-sm"  aria-hidden="true" />
-                                <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                                <AppIcon name="layers-half" className="text-mm-text-secondary text-sm"  aria-hidden="true" />
+                                <span className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary">
                                   Lotes Físicos de {item.name}
                                 </span>
-                                <span className="text-[11px] text-slate-400">
+                                <span className="text-[11px] text-mm-text-muted">
                                   ({batchesCount} {batchesCount === 1 ? 'lote registrado' : 'lotes registrados'})
                                 </span>
                               </div>
-                              <span className="text-[11px] font-mono text-slate-500 bg-slate-50 px-2.5 py-0.5 rounded-md border border-slate-200">
+                              <span className="text-[11px] font-medium text-mm-text-secondary bg-mm-bg px-2.5 py-0.5 rounded-md border border-mm-border">
                                 Orden FEFO estricto: Primero en vencer arriba
                               </span>
                             </div>
@@ -298,7 +302,7 @@ export default function InventoryMasterDetailGrid({
                               <div className="overflow-x-auto">
                                 <table className="w-full text-left text-xs">
                                   <thead>
-                                    <tr className="border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                    <tr className="border-b border-mm-border text-[10px] font-bold uppercase tracking-wider text-mm-text-muted">
                                       <th className="py-2 px-3">ID Lote</th>
                                       <th className="py-2 px-3">Zona de Bodega</th>
                                       <th className="py-2 px-3">Stock del Lote</th>
@@ -308,29 +312,29 @@ export default function InventoryMasterDetailGrid({
                                       <th className="py-2 px-3 text-right">Acción</th>
                                     </tr>
                                   </thead>
-                                  <tbody className="divide-y divide-slate-100">
+                                  <tbody className="divide-y divide-mm-border/70">
                                     {item.batches.map((batch) => (
-                                      <tr key={batch.id} className="hover:bg-slate-50/70 transition-colors">
-                                        <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
+                                      <tr key={batch.id} className="hover:bg-mm-bg/70 transition-colors">
+                                        <td className="py-2.5 px-3 font-mono font-semibold text-mm-text">
                                           {batch.batch_code}
                                         </td>
 
                                         <td className="py-2.5 px-3">
-                                          <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                                          <span className="text-[11px] font-medium text-mm-text-secondary bg-mm-bg px-2 py-0.5 rounded border border-mm-border">
                                             {batch.storage_zone}
                                           </span>
                                         </td>
 
-                                        <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
+                                        <td className="py-2.5 px-3 num-clean font-bold text-mm-text">
                                           {Number(batch.quantity).toLocaleString('es-CO')}{' '}
-                                          <span className="font-normal text-slate-500">{batch.unit}</span>
+                                          <span className="font-normal text-mm-text-muted">{batch.unit}</span>
                                         </td>
 
-                                        <td className="py-2.5 px-3 font-mono text-slate-800 font-semibold">
+                                        <td className="py-2.5 px-3 num-clean text-mm-text font-semibold">
                                           {formatCOP(batch.value)}
                                         </td>
 
-                                        <td className="py-2.5 px-3 font-mono text-slate-700">
+                                        <td className="py-2.5 px-3 num-clean font-medium text-mm-text-secondary">
                                           {batch.expiration_date_human}
                                         </td>
 
@@ -348,7 +352,7 @@ export default function InventoryMasterDetailGrid({
                                               </span>
                                             )
                                           ) : (
-                                            <span className="text-[11px] text-slate-400 font-medium">
+                                            <span className="text-[11px] text-mm-text-muted font-medium">
                                               Óptimo
                                             </span>
                                           )}
@@ -363,7 +367,7 @@ export default function InventoryMasterDetailGrid({
                                                   e.stopPropagation();
                                                   onPrintLabel(batch);
                                                 }}
-                                                className="p-1 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                                                className="p-1 rounded-lg text-mm-text-muted hover:text-mm-text hover:bg-slate-100 transition-colors"
                                                 title="Imprimir etiqueta QR"
                                               >
                                                 <AppIcon name="qr-code" className="text-xs"  aria-hidden="true" />
@@ -385,9 +389,9 @@ export default function InventoryMasterDetailGrid({
                                                     e.stopPropagation();
                                                     onQuarantineToggle(batch);
                                                   }}
-                                                  className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
+                                                  className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
                                                     batch.is_quarantined
-                                                      ? 'bg-lime-400 text-slate-900 hover:bg-lime-500'
+                                                      ? 'bg-mm-primary text-white hover:bg-mm-primary-hover'
                                                       : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
                                                   }`}
                                                   title={batch.is_quarantined ? 'Liberar lote de cuarentena' : 'Poner lote en cuarentena por merma'}
@@ -404,7 +408,7 @@ export default function InventoryMasterDetailGrid({
                                 </table>
                               </div>
                             ) : (
-                              <div className="py-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                              <div className="py-6 text-center text-xs text-mm-text-muted bg-slate-50 rounded-xl border border-dashed border-slate-200">
                                 <AppIcon name="inbox" className="text-slate-300 text-lg block mb-1"  aria-hidden="true" />
                                 Sin lotes físicos activos registrados para este insumo.
                               </div>
@@ -420,15 +424,21 @@ export default function InventoryMasterDetailGrid({
         </table>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 pt-2 border-t border-slate-100">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-mm-text-muted pt-2 border-t border-mm-border">
         <div>
           Mostrando <strong>{filteredItems.length}</strong> de <strong>{items.length}</strong> insumos en inventario
         </div>
-        <div className="flex items-center gap-3">
-          <span className="font-semibold text-slate-700">
-            Total Valorizado:{' '}
-            <strong className="font-mono text-slate-900">{formatCOP(totalValue, true)}</strong>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="font-semibold text-mm-text-secondary">
+            Capital Activo Apto:{' '}
+            <strong className="num-clean font-bold text-mm-text">{formatCOP(totalAvailableValue, true)}</strong>
           </span>
+          {totalQuarantinedValue > 0 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">
+              Capital Bloqueado / Cuarentena:{' '}
+              <span className="num-clean font-bold">{formatCOP(totalQuarantinedValue, true)}</span>
+            </span>
+          )}
         </div>
       </div>
     </div>

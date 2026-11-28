@@ -1,13 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { Card } from '@/components/Card';
 import { Screen } from '@/components/Screen';
 import { colors, radius, spacing } from '@/constants/theme';
-import { API_BASE_URL, pingBackend } from '@/services/api';
+import { API_BASE_URL, getActiveApiBaseUrl, pingBackend } from '@/services/api';
 
 interface SettingRowProps {
   icon: ComponentProps<typeof Ionicons>['name'];
@@ -44,12 +44,21 @@ export default function SettingsScreen() {
   const [testing, setTesting] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState<string | null>(null);
   const [connectionOk, setConnectionOk] = useState(false);
+  const [activeEndpoint, setActiveEndpoint] = useState(API_BASE_URL);
+
+  useEffect(() => {
+    getActiveApiBaseUrl()
+      .then((url) => setActiveEndpoint(url))
+      .catch(() => undefined);
+  }, []);
 
   const testConnection = async () => {
     setTesting(true);
     setConnectionMessage(null);
     try {
-      const result = await pingBackend();
+      const current = await getActiveApiBaseUrl();
+      setActiveEndpoint(current);
+      const result = await pingBackend(current);
       setConnectionOk(result.ok);
       setConnectionMessage(result.message);
     } finally {
@@ -99,7 +108,7 @@ export default function SettingsScreen() {
           <View style={styles.endpointBox}>
             <Ionicons color={colors.textMuted} name="server-outline" size={16} />
             <Text selectable style={styles.endpointText}>
-              {API_BASE_URL}
+              {activeEndpoint}
             </Text>
           </View>
 
@@ -189,6 +198,8 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: radius.sm,
     backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -209,10 +220,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.background,
     borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: spacing.sm,
   },

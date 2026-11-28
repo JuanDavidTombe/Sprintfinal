@@ -9,33 +9,31 @@ import Constants from 'expo-constants';
 
 import { clearSessionStorage, serverUrlStorage, tokenStorage } from '@/services/storage';
 
-const DEFAULT_BASE_URL = 'http://10.10.34.110:8080/api';
+const FALLBACK_BASE_URL = 'http://10.0.2.2:8000/api';
+
+function normalizeUrl(url: string): string {
+  return url.trim().replace(/\/$/, '');
+}
 
 function resolveBaseUrl(): string {
-  const fromEnv = process.env.EXPO_PUBLIC_API_URL;
-  if (
-    fromEnv &&
-    fromEnv.length > 0 &&
-    !fromEnv.includes('192.168.200.') &&
-    !fromEnv.includes('10.118.79.')
-  ) {
-    return fromEnv.replace(/\/$/, '');
+  const fromEnv = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (fromEnv && fromEnv.length > 0) {
+    return normalizeUrl(fromEnv);
   }
 
   const fromConfig = Constants.expoConfig?.extra?.apiBaseUrl;
-  if (
-    typeof fromConfig === 'string' &&
-    fromConfig.length > 0 &&
-    !fromConfig.includes('192.168.200.') &&
-    !fromConfig.includes('10.118.79.')
-  ) {
-    return fromConfig.replace(/\/$/, '');
+  if (typeof fromConfig === 'string' && fromConfig.trim().length > 0) {
+    return normalizeUrl(fromConfig);
   }
 
-  return DEFAULT_BASE_URL;
+  return FALLBACK_BASE_URL;
 }
 
 export const API_BASE_URL = resolveBaseUrl();
+
+export function getDefaultApiBaseUrl(): string {
+  return API_BASE_URL;
+}
 
 export interface ApiFailure {
   status: number;
@@ -69,7 +67,7 @@ function buildFailure(error: AxiosError<unknown>): ApiFailure {
   const message =
     extractLaravelMessage(data) ||
     (status === 0
-      ? `No hay conexión con el servidor (${targetBase}). Verifica que el celular esté en la misma red Wi-Fi o ajusta la IP.`
+      ? `No hay conexión con el servidor (${targetBase}). Verifica que el dispositivo esté en la misma red o ajusta la URL.`
       : error.message);
 
   const errors =
@@ -86,24 +84,26 @@ export const api: AxiosInstance = create({
   headers: {
     Accept: 'application/json',
     'Content-Type': 'application/json',
+    'X-Client-App': 'mobile',
   },
 });
 
 api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   const customUrl = await serverUrlStorage.get();
-  if (
-    customUrl &&
-    !customUrl.includes('192.168.200.') &&
-    !customUrl.includes('10.118.79.')
-  ) {
-    config.baseURL = customUrl.replace(/\/$/, '');
-  } else {
-    config.baseURL = API_BASE_URL;
-  }
+  config.baseURL = customUrl && customUrl.trim().length > 0 ? normalizeUrl(customUrl) : API_BASE_URL;
+
   const token = await tokenStorage.get();
   if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+    config.headers.set('Authorization', `Bearer ${token}`);
   }
+
+  config.headers.set('X-Client-App', 'mobile');
+
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+    config.headers.set('Content-Type', 'multipart/form-data');
+    config.transformRequest = (data) => data;
+  }
+
   return config;
 });
 
@@ -124,7 +124,7 @@ export function isApiFailure(value: unknown): value is ApiFailure {
 
 const probe: AxiosInstance = create({
   timeout: 8000,
-  headers: { Accept: 'text/html, application/json' },
+  headers: { Accept: 'text/html, application/json', 'X-Client-App': 'mobile' },
 });
 
 export interface PingResult {
@@ -132,17 +132,19 @@ export interface PingResult {
   message: string;
 }
 
+export async function initApiBaseUrl(): Promise<string> {
+  const active = await getActiveApiBaseUrl();
+  api.defaults.baseURL = active;
+  return active;
+}
+
 export async function getActiveApiBaseUrl(): Promise<string> {
   const custom = await serverUrlStorage.get();
-  if (custom && (custom.includes('192.168.200.') || custom.includes('10.118.79.'))) {
-    await serverUrlStorage.clear();
-    return API_BASE_URL;
-  }
-  return custom ? custom.replace(/\/$/, '') : API_BASE_URL;
+  return custom && custom.trim().length > 0 ? normalizeUrl(custom) : API_BASE_URL;
 }
 
 export async function setCustomApiBaseUrl(newUrl: string): Promise<void> {
-  const clean = newUrl.trim().replace(/\/$/, '');
+  const clean = normalizeUrl(newUrl);
   await serverUrlStorage.set(clean);
   api.defaults.baseURL = clean;
 }
@@ -153,7 +155,7 @@ export async function resetCustomApiBaseUrl(): Promise<void> {
 }
 
 export async function pingBackend(overrideUrl?: string): Promise<PingResult> {
-  const target = (overrideUrl ?? (await getActiveApiBaseUrl())).replace(/\/$/, '');
+  const target = normalizeUrl(overrideUrl ?? (await getActiveApiBaseUrl()));
   const origin = target.replace(/\/api(\/.*)?$/, '');
 
   try {

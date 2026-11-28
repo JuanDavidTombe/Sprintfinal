@@ -5,16 +5,19 @@ import StatusBadge from './StatusBadge';
 import DriverAvatar from './DriverAvatar';
 
 const SEVERITY = {
-  critical: { stripe: 'bg-red-500', chip: 'bg-red-500/15 text-red-600', icon: 'exclamation-octagon-fill' },
-  warning: { stripe: 'bg-terracotta-500', chip: 'bg-terracotta-400/20 text-[#A44B1F]', icon: 'exclamation-triangle-fill' },
-  attention: { stripe: 'bg-amber-400', chip: 'bg-amber-400/20 text-amber-700', icon: 'geo-alt-fill' },
-  info: { stripe: 'bg-sky-500', chip: 'bg-sky-500/15 text-sky-700', icon: 'info-circle-fill' },
+  critical: { stripe: 'bg-rose-600', chip: 'bg-rose-50 text-rose-700 border border-rose-200', icon: 'exclamation-octagon-fill' },
+  warning: { stripe: 'bg-amber-500', chip: 'bg-amber-50 text-amber-800 border border-amber-200', icon: 'exclamation-triangle-fill' },
+  attention: { stripe: 'bg-amber-400', chip: 'bg-amber-50 text-amber-800 border border-amber-200', icon: 'geo-alt-fill' },
+  info: { stripe: 'bg-sky-500', chip: 'bg-sky-50 text-sky-700 border border-sky-200', icon: 'info-circle-fill' },
 };
 
 const TYPES = [
   { value: 'CLIENT_NOT_FOUND', label: 'Cliente ausente' },
   { value: 'VEHICLE_BREAKDOWN', label: 'Vehículo varado' },
   { value: 'WRONG_ADDRESS', label: 'Dirección incorrecta' },
+  { value: 'SOS_ALERT', label: 'Alerta S.O.S. Emergencia' },
+  { value: 'DAMAGED_GOODS', label: 'Mercancía averiada' },
+  { value: 'CLIENT_REJECTED', label: 'Rechazo del cliente' },
   { value: 'OTHER', label: 'Otra novedad' },
 ];
 
@@ -83,17 +86,17 @@ export default function IncidentsPanel({
   };
 
   return (
-    <div className="bg-white/80 rounded-3xl border border-slate-200 p-5 flex flex-col h-full">
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h2 className="text-sm uppercase tracking-[0.2em] text-slate-500">Novedades de campo</h2>
-          <p className="text-[11px] text-slate-400 mt-0.5">
+    <div className="bg-mm-surface rounded-xl border border-mm-border p-5 flex flex-col h-full">
+      <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+        <div className="min-w-0">
+          <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-mm-text-secondary">Novedades de campo</h2>
+          <p className="text-[11px] text-mm-text-muted mt-0.5 num-clean font-medium">
             {summary ? `${summary.open} abiertas · ${summary.resolved} resueltas` : `${incidents.length} registros`}
           </p>
         </div>
         <button
           onClick={() => setShowReport(true)}
-          className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-terracotta-400 hover:bg-terracotta-500 text-white transition-all"
+          className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-mm-primary hover:bg-mm-primary-hover text-white transition-colors shrink-0 btn-press"
         >
           + Reportar
         </button>
@@ -101,10 +104,10 @@ export default function IncidentsPanel({
 
       <div className="space-y-3 overflow-y-auto pr-1 -mr-1" style={{ maxHeight: 560 }}>
         {incidents.length === 0 && (
-          <div className="p-6 text-center rounded-2xl border border-dashed border-slate-200">
-            <div className="text-3xl mb-2"><AppIcon name="check-circle-fill"  aria-hidden="true" /></div>
-            <p className="text-xs font-bold text-slate-600">Sin novedades</p>
-            <p className="text-[11px] text-slate-400 mt-1">Ruta despejada en todo el día de operación.</p>
+          <div className="p-6 text-center rounded-xl border border-dashed border-mm-border">
+            <div className="text-2xl mb-2 text-emerald-500"><AppIcon name="check-circle-fill" size={26} aria-hidden="true" /></div>
+            <p className="text-xs font-bold text-mm-text-secondary">Sin novedades</p>
+            <p className="text-[11px] text-mm-text-muted mt-1">Ruta despejada en todo el día de operación.</p>
           </div>
         )}
 
@@ -116,8 +119,8 @@ export default function IncidentsPanel({
           return (
             <div
               key={inc.id}
-              className={`rounded-2xl border overflow-hidden transition-all ${
-                isOpen ? 'border-red-500/30 bg-white' : 'border-slate-200 bg-white/60 opacity-80'
+              className={`rounded-xl border overflow-hidden transition-colors ${
+                isOpen ? 'border-rose-200 bg-mm-surface' : 'border-mm-border bg-mm-bg/70 opacity-85'
               }`}
             >
               <div className="flex">
@@ -128,27 +131,27 @@ export default function IncidentsPanel({
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${sev.chip}`}>
                         <AppIcon name={sev.icon} size={12} /> {inc.type_label}
                       </span>
-                      <p className="text-xs font-semibold text-slate-800 mt-1.5 truncate">
+                      <p className="text-xs font-semibold text-mm-text mt-1.5 truncate">
                         {inc.route?.route_code} · Pedido #{inc.order_id}
                       </p>
-                      <p className="text-[11px] text-slate-500 truncate">{inc.order?.client_name}</p>
+                      <p className="text-[11px] text-mm-text-muted truncate">{inc.order?.client_name}</p>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
                       <StatusBadge status={inc.status === 'OPEN' ? 'Open' : 'Resolved'} />
-                      <span className="text-[10px] text-slate-400">{ago(inc.reported_at)}</span>
+                      <span className="text-[10px] text-mm-text-muted">{ago(inc.reported_at)}</span>
                     </div>
                   </div>
 
                   {inc.description && (
-                    <p className="text-[11px] text-slate-500 mt-2 line-clamp-2">{inc.description}</p>
+                    <p className="text-[11px] text-mm-text-muted mt-2 line-clamp-2">{inc.description}</p>
                   )}
 
                   {inc.driver && (
                     <div className="flex items-center gap-2 mt-2">
                       <DriverAvatar driver={inc.driver} size="sm" showSignal={false} />
                       <div className="min-w-0">
-                        <p className="text-[11px] font-semibold text-slate-700 truncate">{inc.driver.name}</p>
-                        <p className="text-[10px] text-slate-400 truncate">{inc.driver.vehicle}</p>
+                        <p className="text-[11px] font-semibold text-mm-text-secondary truncate">{inc.driver.name}</p>
+                        <p className="text-[10px] text-mm-text-muted truncate">{inc.driver.vehicle}</p>
                       </div>
                     </div>
                   )}
@@ -162,7 +165,7 @@ export default function IncidentsPanel({
                   {inc.type === 'VEHICLE_BREAKDOWN' && isOpen && canManage && (
                     <button
                       onClick={() => { setReassignIncident(inc); setTargetRouteId(''); }}
-                      className="mt-2.5 w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all"
+                      className="mt-2.5 w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-mm-text font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all"
                     >
                       <AppIcon name="truck-flatbed" className="text-sm"  aria-hidden="true" />
                       Reasignar Pedidos de Ruta
@@ -172,36 +175,36 @@ export default function IncidentsPanel({
                   <div className="flex flex-wrap gap-2 mt-2">
                     <button
                       onClick={() => setOpen((p) => ({ ...p, [inc.id]: !p[inc.id] }))}
-                      className="text-[10px] font-bold uppercase tracking-wider text-slate-400 hover:text-slate-700"
+                      className="text-[10px] font-bold uppercase tracking-wider text-mm-text-muted hover:text-mm-text-secondary"
                     >
                       {expanded ? '− Menos' : '+ Acciones'}
                     </button>
                   </div>
 
                   {expanded && canManage && (
-                    <div className="mt-2 p-2 rounded-xl bg-cream border border-slate-200 space-y-2">
+                    <div className="mt-2 p-2.5 rounded-lg bg-mm-bg border border-mm-border space-y-2">
                       {isOpen ? (
                         <button
                           onClick={() => onUpdate(inc.id, { status: 'RESOLVED', resolution: 'Resuelta desde el panel de Logística' })}
-                          className="w-full py-2 rounded-lg bg-[#0F2133] text-lime-400 text-[11px] font-bold hover:bg-slate-800"
+                          className="w-full py-2 rounded-lg bg-mm-primary text-white text-[11px] font-bold hover:bg-mm-primary-hover"
                         >
-                          <AppIcon name="check-lg"  aria-hidden="true" /> Marcar como resuelta
+                          <AppIcon name="check-lg" size={12} aria-hidden="true" /> Marcar como resuelta
                         </button>
                       ) : (
                         <button
                           onClick={() => onUpdate(inc.id, { status: 'OPEN' })}
-                          className="w-full py-2 rounded-lg border border-slate-300 text-slate-600 text-[11px] font-bold hover:bg-white"
+                          className="w-full py-2 rounded-lg border border-slate-300 text-mm-text-secondary text-[11px] font-bold hover:bg-mm-surface"
                         >
-                          <AppIcon name="arrow-counterclockwise"  aria-hidden="true" /> Reabrir novedad
+                          <AppIcon name="arrow-counterclockwise" size={12} aria-hidden="true" /> Reabrir novedad
                         </button>
                       )}
 
                       <div>
-                        <label className="text-[10px] uppercase tracking-wider text-slate-400">Reasignar conductor</label>
+                        <label className="text-[10px] uppercase tracking-wider text-mm-text-muted">Reasignar conductor</label>
                         <select
                           value=""
                           onChange={(e) => e.target.value && onUpdate(inc.id, { driver_id: Number(e.target.value) })}
-                          className="w-full mt-1 px-2 py-1.5 rounded-lg border border-slate-200 text-[11px] bg-white"
+                          className="w-full mt-1 px-2 py-1.5 rounded-lg border border-mm-border text-[11px] bg-mm-surface"
                         >
                           <option value="">Seleccionar…</option>
                           {drivers.map((d) => (
@@ -211,11 +214,11 @@ export default function IncidentsPanel({
                       </div>
 
                       <div>
-                        <label className="text-[10px] uppercase tracking-wider text-slate-400">Cambiar de ruta</label>
+                        <label className="text-[10px] uppercase tracking-wider text-mm-text-muted">Cambiar de ruta</label>
                         <select
                           value=""
                           onChange={(e) => e.target.value && onUpdate(inc.id, { route_id: Number(e.target.value) })}
-                          className="w-full mt-1 px-2 py-1.5 rounded-lg border border-slate-200 text-[11px] bg-white"
+                          className="w-full mt-1 px-2 py-1.5 rounded-lg border border-mm-border text-[11px] bg-mm-surface"
                         >
                           <option value="">Seleccionar…</option>
                           {routes.map((r) => (
@@ -238,13 +241,13 @@ export default function IncidentsPanel({
         title="Reportar novedad de campo"
         footer={
           <>
-            <button onClick={() => setShowReport(false)} className="px-4 py-2 rounded-xl text-sm border border-slate-200 hover:bg-slate-50">
+            <button onClick={() => setShowReport(false)} className="px-4 py-2 rounded-lg text-sm border border-mm-border hover:bg-mm-bg">
               Cancelar
             </button>
             <button
               onClick={submitReport}
               disabled={!orderId || reporting}
-              className="px-4 py-2 rounded-xl text-sm bg-terracotta-400 text-white font-bold hover:bg-terracotta-500 disabled:opacity-40"
+              className="px-4 py-2 rounded-lg text-sm bg-mm-primary text-white font-bold hover:bg-mm-primary-hover disabled:opacity-40"
             >
               {reporting ? 'Enviando…' : 'Reportar'}
             </button>
@@ -253,11 +256,11 @@ export default function IncidentsPanel({
       >
         <div className="space-y-4">
           <div>
-            <label className="text-xs uppercase tracking-wider text-slate-500 mb-1 block">Pedido afectado</label>
+            <label className="text-xs uppercase tracking-wider text-mm-text-muted mb-1 block">Pedido afectado</label>
             <select
               value={orderId}
               onChange={(e) => setOrderId(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm bg-white focus:ring-2 focus:ring-lime-400 outline-none"
+              className="w-full px-3.5 py-2.5 rounded-lg border border-mm-border text-sm bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
             >
               <option value="">Seleccione un pedido con ruta…</option>
               {reportableOrders.map((o) => (
@@ -269,16 +272,16 @@ export default function IncidentsPanel({
           </div>
 
           <div>
-            <label className="text-xs uppercase tracking-wider text-slate-500 mb-1 block">Tipo de novedad</label>
+            <label className="text-xs uppercase tracking-wider text-mm-text-muted mb-1 block">Tipo de novedad</label>
             <div className="grid grid-cols-2 gap-2">
               {TYPES.map((t) => (
                 <button
                   key={t.value}
                   onClick={() => setType(t.value)}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
+                  className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                     type === t.value
-                      ? 'bg-slate-900 text-lime-400 border-slate-900'
-                      : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'
+                      ? 'bg-mm-primary text-white border-mm-primary'
+                      : 'bg-mm-surface text-mm-text-secondary border-mm-border hover:border-slate-300'
                   }`}
                 >
                   {t.label}
@@ -288,18 +291,18 @@ export default function IncidentsPanel({
           </div>
 
           <div>
-            <label className="text-xs uppercase tracking-wider text-slate-500 mb-1 block">Descripción</label>
+            <label className="text-xs uppercase tracking-wider text-mm-text-muted mb-1 block">Descripción</label>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
               maxLength={1000}
               placeholder="Detalle lo ocurrido en el punto de entrega…"
-              className="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-lime-400 outline-none resize-none"
+              className="w-full px-3.5 py-2.5 rounded-lg border border-mm-border text-sm focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none resize-none"
             />
           </div>
 
-          {error && <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600">{error}</div>}
+          {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">{error}</div>}
         </div>
       </Modal>
 
@@ -311,16 +314,16 @@ export default function IncidentsPanel({
           <>
             <button
               onClick={() => { setReassignIncident(null); setTargetRouteId(''); }}
-              className="px-4 py-2 rounded-xl text-sm border border-slate-200 hover:bg-slate-50 transition-all"
+              className="px-4 py-2 rounded-lg text-sm border border-mm-border hover:bg-mm-bg transition-colors"
             >
               Cancelar
             </button>
             <button
               onClick={handleConfirmReassign}
               disabled={!targetRouteId || reassigning}
-              className="px-4 py-2 rounded-xl text-sm bg-lime-400 hover:bg-lime-500 text-slate-900 font-bold disabled:opacity-40 transition-all flex items-center gap-2 shadow-sm"
+              className="px-4 py-2 rounded-lg text-sm bg-mm-primary hover:bg-mm-primary-hover text-white font-bold disabled:opacity-40 transition-colors flex items-center gap-2"
             >
-              <AppIcon name="arrow-left-right"  aria-hidden="true" />
+              <AppIcon name="arrow-left-right" size={14} aria-hidden="true" />
               {reassigning ? 'Reasignando...' : 'Trasladar Pedidos y Ajustar Tránsito'}
             </button>
           </>
@@ -340,21 +343,21 @@ export default function IncidentsPanel({
 
             <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-1.5 text-xs">
               <div className="flex justify-between">
-                <span className="text-slate-500">Ruta afectada:</span>
-                <span className="font-mono font-bold text-slate-800">
+                <span className="text-mm-text-muted">Ruta afectada:</span>
+                <span className="font-mono font-bold text-mm-text">
                   {reassignIncident.route?.route_code || `Ruta #${reassignIncident.route_id || '-'}`}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Conductor / Camión:</span>
-                <span className="text-slate-800 font-medium">
+                <span className="text-mm-text-muted">Conductor / Camión:</span>
+                <span className="text-mm-text font-medium">
                   {reassignIncident.driver?.name || 'Conductor asignado'}
                 </span>
               </div>
               {reassignIncident.order && (
                 <div className="flex justify-between border-t border-slate-200 pt-1 mt-1">
-                  <span className="text-slate-500">Factura / Pedido:</span>
-                  <span className="font-bold text-slate-900">
+                  <span className="text-mm-text-muted">Factura / Pedido:</span>
+                  <span className="font-bold text-mm-text">
                     Pedido #{reassignIncident.order.id} (${reassignIncident.order.amount})
                   </span>
                 </div>
@@ -362,13 +365,13 @@ export default function IncidentsPanel({
             </div>
 
             <div>
-              <label className="text-xs uppercase tracking-wider text-slate-600 font-bold mb-1.5 block">
+              <label className="text-xs uppercase tracking-wider text-mm-text-secondary font-bold mb-1.5 block">
                 Seleccionar Camión / Ruta de Destino Activa
               </label>
               <select
                 value={targetRouteId}
                 onChange={(e) => setTargetRouteId(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs bg-white focus:ring-2 focus:ring-lime-400 outline-none"
+                className="w-full px-3 py-2.5 rounded-lg border border-mm-border text-xs bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
               >
                 <option value="">Seleccione camión de apoyo...</option>
                 {routes

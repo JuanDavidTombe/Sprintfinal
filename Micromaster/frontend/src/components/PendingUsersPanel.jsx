@@ -5,16 +5,17 @@ import Modal from './Modal';
 import { REGISTRABLE_ROLES } from '../constants/roles';
 
 const ROLE_BADGE = {
-  ADMINISTRADOR: 'bg-slate-900 text-lime-400 border-slate-900',
-  OPERARIO_LOGISTICO: 'bg-lime-400/20 text-[#4F6B00] border-lime-400/40',
-  SUPERVISOR_PRODUCCION: 'bg-terracotta-400/15 text-[#C4622F] border-terracotta-400/40',
-  CONTADOR: 'bg-blue-500/10 text-blue-700 border-blue-500/30',
-  TRANSPORTISTA: 'bg-slate-100 text-slate-700 border-slate-300',
+  ADMINISTRADOR: 'bg-mm-dark-surface text-white border-mm-dark-surface',
+  SUPERVISOR_LOGISTICO: 'bg-mm-primary-soft text-mm-primary border-mm-primary-border',
+  SUPERVISOR_PRODUCCION: 'bg-amber-50 text-amber-800 border-amber-200',
+  CONTADOR: 'bg-sky-50 text-sky-800 border-sky-200',
+  OPERARIO_BODEGA: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  TRANSPORTISTA: 'bg-slate-100 text-mm-text-secondary border-slate-200',
 };
 
 const FIELD =
-  'w-full px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm focus:ring-2 focus:ring-lime-400 outline-none';
-const LABEL = 'text-xs uppercase tracking-wider text-slate-500 mb-1 block';
+  'w-full px-3.5 py-2.5 rounded-lg border border-mm-border bg-mm-surface text-sm focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none';
+const LABEL = 'text-xs uppercase tracking-wider text-mm-text-muted mb-1 block';
 
 function formatDate(iso) {
   if (!iso) return '—';
@@ -98,148 +99,148 @@ export default function PendingUsersPanel({ onChanged }) {
   };
 
   return (
-    <div className="space-y-4 md:space-y-6 animate-fade-in">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+    <div className="space-y-4 animate-fade-in">
+      <div className="bg-mm-surface rounded-xl border border-mm-border p-4 flex items-center justify-between flex-wrap gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-extrabold text-mm-text flex items-center gap-2 flex-wrap">
             Solicitudes Pendientes
             {total > 0 && (
-              <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-900 text-xs font-bold align-middle">
+              <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-xs num-clean font-bold align-middle">
                 {total}
               </span>
             )}
           </h1>
-          <p className="text-sm text-slate-500">
-            Altas públicas desde /register en espera de tu aprobación
+          <p className="text-xs text-mm-text-muted mt-0.5">
+            Cuentas pendientes de validación y habilitación operativa por el Administrador
           </p>
         </div>
         <button
           onClick={load}
-          className="px-4 py-2.5 rounded-xl bg-slate-900 text-lime-400 text-sm font-bold hover:bg-slate-800 transition-all"
+          className="px-4 py-2 rounded-lg bg-mm-primary text-white text-xs font-extrabold hover:bg-mm-primary-hover transition-colors flex items-center gap-1.5 btn-press"
         >
-          <><AppIcon name="arrow-clockwise"  aria-hidden="true" /> Actualizar</>
+          <AppIcon name="arrow-clockwise" size={14} aria-hidden="true" /> Actualizar
         </button>
       </div>
 
       {toast && (
-        <div className="px-4 py-3 rounded-2xl bg-slate-900 text-lime-400 text-xs font-bold shadow-lg animate-fade-in">
+        <div className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold animate-fade-in">
           {toast}
         </div>
       )}
 
       {error && !target && (
-        <div className="px-4 py-3 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+        <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
           {error}
         </div>
       )}
 
       {loading ? (
-        <div className="p-8 text-center text-xs text-slate-400 bg-white/80 rounded-3xl border border-slate-200">
+        <div className="p-8 text-center text-xs text-mm-text-muted bg-mm-surface rounded-xl border border-mm-border">
           Cargando solicitudes…
         </div>
       ) : rows.length === 0 ? (
-        <div className="p-10 text-center bg-white/80 rounded-3xl border border-slate-200">
-          <AppIcon name="check-circle-fill" className="text-3xl mb-2"  aria-hidden="true" />
-          <p className="text-sm font-bold text-slate-900">No hay solicitudes pendientes</p>
-          <p className="text-xs text-slate-500 mt-1">
-            Las solicitudes de /register aparecerán aquí para su aprobación.
+        <div className="p-10 text-center bg-mm-surface rounded-xl border border-mm-border">
+          <AppIcon name="check-circle-fill" size={28} className="text-emerald-500 mb-2" aria-hidden="true" />
+          <p className="text-sm font-bold text-mm-text">No hay solicitudes pendientes</p>
+          <p className="text-xs text-mm-text-muted mt-1">
+            No existen cuentas pendientes de aprobación administrativa.
           </p>
         </div>
       ) : (
         <>
           <div className="md:hidden space-y-3">
             {rows.map((u) => (
-              <div key={u.id} className="p-4 bg-white/85 rounded-2xl border border-slate-200">
+              <div key={u.id} className="p-4 bg-mm-surface rounded-xl border border-mm-border">
                 <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-full bg-amber-400/30 text-slate-900 flex items-center justify-center text-xs font-bold shrink-0">
+                  <div className="w-9 h-9 rounded-full bg-mm-primary-soft border border-mm-primary-border text-mm-primary flex items-center justify-center text-xs font-bold shrink-0">
                     {u.name?.charAt(0)}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-slate-900 truncate">{u.name}</p>
-                    <p className="text-[11px] text-slate-500 truncate">{u.email}</p>
+                    <p className="text-sm font-semibold text-mm-text truncate">{u.name}</p>
+                    <p className="text-[11px] text-mm-text-muted truncate">{u.email}</p>
                   </div>
                 </div>
                 <dl className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                   <div>
-                    <dt className="text-slate-400 uppercase tracking-wider text-[9px]">Documento</dt>
-                    <dd className="text-slate-700 font-semibold">{u.identity_document || '—'}</dd>
+                    <dt className="text-mm-text-muted uppercase tracking-wider text-[9px]">Documento</dt>
+                    <dd className="text-mm-text-secondary font-semibold num-clean">{u.identity_document || '—'}</dd>
                   </div>
                   <div>
-                    <dt className="text-slate-400 uppercase tracking-wider text-[9px]">Teléfono</dt>
-                    <dd className="text-slate-700 font-semibold">{u.phone || '—'}</dd>
+                    <dt className="text-mm-text-muted uppercase tracking-wider text-[9px]">Teléfono</dt>
+                    <dd className="text-mm-text-secondary font-semibold num-clean">{u.phone || '—'}</dd>
                   </div>
                   <div>
-                    <dt className="text-slate-400 uppercase tracking-wider text-[9px]">Rol solicitado</dt>
-                    <dd>{u.requested_role_label || u.role_label}</dd>
+                    <dt className="text-mm-text-muted uppercase tracking-wider text-[9px]">Rol solicitado</dt>
+                    <dd className="truncate">{u.requested_role_label || u.role_label}</dd>
                   </div>
                   <div>
-                    <dt className="text-slate-400 uppercase tracking-wider text-[9px]">Solicitado</dt>
-                    <dd className="text-slate-700 font-semibold">{formatDate(u.created_at)}</dd>
+                    <dt className="text-mm-text-muted uppercase tracking-wider text-[9px]">Solicitado</dt>
+                    <dd className="text-mm-text-secondary font-semibold num-clean">{formatDate(u.created_at)}</dd>
                   </div>
                 </dl>
                 <div className="flex gap-2 mt-3">
                   <button
                     onClick={() => openApprove(u)}
-                    className="flex-1 px-3 py-2.5 rounded-xl text-[11px] font-bold bg-lime-400 text-slate-900 hover:bg-lime-500"
+                    className="flex-1 px-3 py-2 rounded-lg text-[11px] font-bold bg-mm-primary text-white hover:bg-mm-primary-hover flex items-center justify-center gap-1"
                   >
-                    <><AppIcon name="check-lg"  aria-hidden="true" /> Aprobar</>
+                    <AppIcon name="check-lg" size={13} aria-hidden="true" /> Aprobar
                   </button>
                   <button
                     onClick={() => openReject(u)}
-                    className="flex-1 px-3 py-2.5 rounded-xl text-[11px] font-bold bg-red-50 text-red-600 border border-red-200"
+                    className="flex-1 px-3 py-2 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 flex items-center justify-center gap-1"
                   >
-                    <><AppIcon name="x-lg"  aria-hidden="true" /> Rechazar</>
+                    <AppIcon name="x-lg" size={13} aria-hidden="true" /> Rechazar
                   </button>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="hidden md:block bg-white/80 rounded-3xl border border-slate-200 overflow-hidden">
+          <div className="hidden md:block bg-mm-surface rounded-xl border border-mm-border overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
-                  <tr className="bg-cream">
-                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.15em] text-slate-500">Nombre</th>
-                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.15em] text-slate-500">Correo</th>
-                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.15em] text-slate-500">Documento</th>
-                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.15em] text-slate-500">Rol Solicitado</th>
-                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.15em] text-slate-500">Fecha Solicitud</th>
-                    <th className="px-4 py-3 text-right text-[10px] uppercase tracking-[0.15em] text-slate-500">Acciones</th>
+                  <tr className="bg-mm-bg border-b border-mm-border">
+                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.14em] text-mm-text-muted">Nombre</th>
+                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.14em] text-mm-text-muted">Correo</th>
+                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.14em] text-mm-text-muted">Documento</th>
+                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.14em] text-mm-text-muted">Rol Solicitado</th>
+                    <th className="px-4 py-3 text-left text-[10px] uppercase tracking-[0.14em] text-mm-text-muted">Fecha Solicitud</th>
+                    <th className="px-4 py-3 text-right text-[10px] uppercase tracking-[0.14em] text-mm-text-muted">Acciones</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-mm-border/80">
                   {rows.map((u) => (
-                    <tr key={u.id} className="border-t border-slate-100 hover:bg-cream/60 transition-colors">
+                    <tr key={u.id} className="hover:bg-mm-bg transition-colors">
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-full bg-amber-400/30 text-slate-900 flex items-center justify-center text-xs font-bold shrink-0">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-full bg-mm-primary-soft border border-mm-primary-border text-mm-primary flex items-center justify-center text-xs font-bold shrink-0">
                             {u.name?.charAt(0)}
                           </div>
-                          <p className="text-sm font-semibold text-slate-900 truncate">{u.name}</p>
+                          <p className="text-sm font-semibold text-mm-text truncate">{u.name}</p>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-500 truncate">{u.email}</td>
-                      <td className="px-4 py-3 text-xs text-slate-600">{u.identity_document || '—'}</td>
+                      <td className="px-4 py-3 text-xs text-mm-text-muted truncate">{u.email}</td>
+                      <td className="px-4 py-3 text-xs num-clean font-medium text-mm-text-secondary">{u.identity_document || '—'}</td>
                       <td className="px-4 py-3">
-                        <span className={`inline-block px-2 py-1 rounded-lg text-[10px] font-bold border ${ROLE_BADGE[u.requested_role || u.role] || 'bg-slate-100 text-slate-700 border-slate-300'}`}>
+                        <span className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold border ${ROLE_BADGE[u.requested_role || u.role] || 'bg-slate-100 text-mm-text-secondary border-slate-200'}`}>
                           {u.requested_role_label || u.role_label}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-[11px] text-slate-500">{formatDate(u.created_at)}</td>
+                      <td className="px-4 py-3 text-[11px] num-clean text-mm-text-muted">{formatDate(u.created_at)}</td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-2">
                           <button
                             onClick={() => openApprove(u)}
-                            className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-lime-400 text-slate-900 hover:bg-lime-500 transition-all btn-press active:scale-95 shadow-xs flex items-center gap-1"
+                            className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-mm-primary text-white hover:bg-mm-primary-hover transition-colors btn-press flex items-center gap-1"
                           >
-                            <AppIcon name="check-lg"  aria-hidden="true" /> Aprobar
+                            <AppIcon name="check-lg" size={12} aria-hidden="true" /> Aprobar
                           </button>
                           <button
                             onClick={() => openReject(u)}
-                            className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-all btn-press active:scale-95 flex items-center gap-1"
+                            className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors btn-press flex items-center gap-1"
                           >
-                            <AppIcon name="x-lg"  aria-hidden="true" /> Rechazar
+                            <AppIcon name="x-lg" size={12} aria-hidden="true" /> Rechazar
                           </button>
                         </div>
                       </td>
@@ -264,17 +265,17 @@ export default function PendingUsersPanel({ onChanged }) {
           <>
             <button
               onClick={() => setTarget(null)}
-              className="px-4 py-2 rounded-xl text-sm border border-slate-200 hover:bg-slate-50"
+              className="px-4 py-2 rounded-lg text-sm border border-mm-border hover:bg-mm-bg"
             >
               Cancelar
             </button>
             <button
               onClick={confirm}
               disabled={saving}
-              className={`px-4 py-2 rounded-xl text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-4 py-2 rounded-lg text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
                 target?.mode === 'approve'
-                  ? 'bg-lime-400 text-slate-900 hover:bg-lime-500'
-                  : 'bg-red-600 text-white hover:bg-red-700'
+                  ? 'bg-mm-primary text-white hover:bg-mm-primary-hover'
+                  : 'bg-rose-600 text-white hover:bg-rose-700'
               }`}
             >
               {saving
@@ -288,17 +289,17 @@ export default function PendingUsersPanel({ onChanged }) {
       >
         <div className="space-y-4">
           {error && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">
               {error}
             </div>
           )}
 
           {target && (
-            <div className="p-3 rounded-xl bg-cream text-xs text-slate-600 space-y-1">
-              <p><span className="text-slate-400">Correo:</span> {target.user.email}</p>
-              <p><span className="text-slate-400">Documento:</span> {target.user.identity_document || '—'}</p>
-              <p><span className="text-slate-400">Teléfono:</span> {target.user.phone || '—'}</p>
-              <p><span className="text-slate-400">Rol solicitado:</span> {target.user.requested_role_label || target.user.role_label}</p>
+            <div className="p-3 rounded-lg bg-mm-bg border border-mm-border text-xs text-mm-text-secondary space-y-1">
+              <p><span className="text-mm-text-muted">Correo:</span> {target.user.email}</p>
+              <p><span className="text-mm-text-muted">Documento:</span> {target.user.identity_document || '—'}</p>
+              <p><span className="text-mm-text-muted">Teléfono:</span> {target.user.phone || '—'}</p>
+              <p><span className="text-mm-text-muted">Rol solicitado:</span> {target.user.requested_role_label || target.user.role_label}</p>
             </div>
           )}
 
@@ -313,11 +314,11 @@ export default function PendingUsersPanel({ onChanged }) {
                     </option>
                   ))}
                 </select>
-                <p className="mt-1.5 text-[11px] text-slate-500">
+                <p className="mt-1.5 text-[11px] text-mm-text-muted">
                   Puedes asignar un rol distinto al solicitado; queda registrado como rol oficial.
                 </p>
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-mm-text-muted">
                 Al aprobar, la cuenta queda <strong>ACTIVA</strong> y el usuario podrá iniciar sesión de inmediato.
               </p>
             </>
@@ -336,7 +337,7 @@ export default function PendingUsersPanel({ onChanged }) {
                   maxLength={255}
                 />
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-mm-text-muted">
                 La solicitud queda como <strong>RECHAZADA</strong> y el usuario no podrá iniciar sesión.
               </p>
             </>

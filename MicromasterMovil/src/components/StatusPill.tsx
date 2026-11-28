@@ -7,12 +7,12 @@ import { colors, radius, spacing } from '@/constants/theme';
 
 export type PillTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 
-const toneColors: Record<PillTone, string> = {
-  success: colors.success,
-  warning: colors.warning,
-  danger: colors.danger,
-  info: colors.info,
-  neutral: colors.textMuted,
+const toneStyles: Record<PillTone, { bg: string; border: string; fg: string }> = {
+  success: { bg: colors.successSoft, border: colors.successBorder, fg: '#047857' },
+  warning: { bg: colors.warningSoft, border: colors.warningBorder, fg: '#B45309' },
+  danger: { bg: colors.dangerSoft, border: colors.dangerBorder, fg: colors.dangerDark },
+  info: { bg: colors.primarySoft, border: colors.primaryBorder, fg: colors.primary },
+  neutral: { bg: colors.surfaceAlt, border: colors.borderStrong, fg: colors.textSecondary },
 };
 
 interface StatusPillProps {
@@ -23,12 +23,12 @@ interface StatusPillProps {
 }
 
 export function StatusPill({ label, tone = 'neutral', icon, style }: StatusPillProps) {
-  const color = toneColors[tone];
+  const palette = toneStyles[tone];
 
   return (
-    <View style={[styles.pill, { backgroundColor: `${color}22`, borderColor: `${color}55` }, style]}>
-      {icon ? <Ionicons color={color} name={icon} size={12} /> : null}
-      <Text style={[styles.text, { color }]} numberOfLines={1}>
+    <View style={[styles.pill, { backgroundColor: palette.bg, borderColor: palette.border }, style]}>
+      {icon ? <Ionicons color={palette.fg} name={icon} size={12} /> : null}
+      <Text style={[styles.text, { color: palette.fg }]} numberOfLines={1}>
         {label}
       </Text>
     </View>

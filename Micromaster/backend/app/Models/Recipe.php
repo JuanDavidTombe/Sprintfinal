@@ -2,17 +2,24 @@
 
 namespace App\Models;
 
+use App\Services\UnitConversionService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Validation\ValidationException;
 
 class Recipe extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     // Llenado de CRUDs: campos permitidos para crear y actualizar recetas en la tabla recipes
     protected $fillable = [
         'name',
         'waste_percentage',
+        'base_yield_kg',
+        'shelf_life_days',
+        'waste_tolerance_pct',
+        'output_ingredient_id',
     ];
 
     // Relaciones del modelo (belongsToMany): una receta tiene varios insumos asociados en la tabla pivote recipe_ingredient
@@ -23,8 +30,16 @@ class Recipe extends Model
             ->withTimestamps();
     }
 
+    public function outputIngredient()
+    {
+        return $this->belongsTo(Ingredient::class, 'output_ingredient_id');
+    }
+
     protected $casts = [
         'waste_percentage' => 'decimal:2',
+        'base_yield_kg' => 'decimal:4',
+        'shelf_life_days' => 'integer',
+        'waste_tolerance_pct' => 'decimal:2',
     ];
 
     protected $appends = ['total_cost'];
@@ -32,10 +47,18 @@ class Recipe extends Model
     public function getTotalCostAttribute(): float
     {
         $total = $this->ingredients->sum(function ($ingredient) {
-            return $ingredient->pivot->quantity * $ingredient->pivot->unit_cost;
+            $qty = (float) $ingredient->pivot->quantity;
+            $fromUnit = $ingredient->pivot->unit ?: $ingredient->unit;
+            try {
+                $qtyInBase = UnitConversionService::convert($qty, (string) $fromUnit, (string) $ingredient->unit);
+            } catch (ValidationException $e) {
+                $qtyInBase = $qty;
+            }
+
+            return $qtyInBase * (float) $ingredient->pivot->unit_cost;
         });
 
-        return $total * (1 + ($this->waste_percentage / 100));
+        return round($total * (1 + ((float) $this->waste_percentage / 100)), 2);
     }
 
     public function getCostPerKgAttribute(float $quantityKg): float
@@ -49,11 +72,21 @@ class Recipe extends Model
 
     public function getStockCheckAttribute(): array
     {
-        $items = $this->ingredients->map(function ($ingredient) {
-            $required = (float) $ingredient->pivot->quantity;
+        $today = now()->toDateString();
+
+        $items = $this->ingredients->map(function ($ingredient) use ($today) {
+            $pivotQty = (float) $ingredient->pivot->quantity;
+            $fromUnit = $ingredient->pivot->unit ?: $ingredient->unit;
+
+            try {
+                $required = UnitConversionService::convert($pivotQty, (string) $fromUnit, (string) $ingredient->unit);
+            } catch (ValidationException $e) {
+                $required = $pivotQty;
+            }
 
             $available = (float) Batch::where('ingredient_id', $ingredient->id)
-                ->where('expiration_date', '>=', now())
+                ->where('is_quarantined', false)
+                ->whereDate('expiration_date', '>=', $today)
                 ->sum('quantity');
 
             $diff = round($available - $required, 4);
@@ -70,7 +103,7 @@ class Recipe extends Model
             ];
         })->values();
 
-        $missing = $items->filter(fn($i) => ! $i['enough'])->values();
+        $missing = $items->filter(fn ($i) => ! $i['enough'])->values();
         $sufficient = $missing->isEmpty();
 
         return [

@@ -1,11 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,31 +15,54 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { radius, spacing } from '@/constants/theme';
+import { ExecutiveGradient } from '@/components/ExecutiveGradient';
+import { colors, executiveShadow, radius, softShadow, spacing } from '@/constants/theme';
 import {
   warehouseService,
   type ApprovedPickingItem,
   type ApprovedPickingOrder,
+  type PickingBatchOption,
 } from '@/services/warehouse.service';
+import { getApiErrorMessage } from '@/utils/errors';
 
 export default function WarehousePickingScreen() {
   const insets = useSafeAreaInsets();
   const [orders, setOrders] = useState<ApprovedPickingOrder[]>([]);
   const [selectedOrder, setSelectedOrder] = useState<ApprovedPickingOrder | null>(null);
   const [loading, setLoading] = useState(true);
-  const [itemStatuses, setItemStatuses] = useState<Record<string, boolean>>({});
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [itemStatuses, setItemStatuses] = useState<Record<number, boolean>>({});
+  const [batchOverrides, setBatchOverrides] = useState<Record<number, Record<number, number>>>({});
+  const [batchPickerItem, setBatchPickerItem] = useState<ApprovedPickingItem | null>(null);
   const [completing, setCompleting] = useState(false);
+
+  const loadOrders = useCallback(async () => {
+    try {
+      const res = await warehouseService.getApprovedPickingOrders();
+      setError(null);
+      setOrders(res);
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
     warehouseService
       .getApprovedPickingOrders()
       .then((res) => {
-        if (active) {
-          setOrders(res);
-        }
+        if (!active) return;
+        setError(null);
+        setOrders(res);
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        if (active) setError(getApiErrorMessage(err));
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -47,45 +72,70 @@ export default function WarehousePickingScreen() {
     };
   }, []);
 
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    void loadOrders();
+  }, [loadOrders]);
+
   const handleSelectOrder = (order: ApprovedPickingOrder) => {
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {
     }
     setSelectedOrder(order);
-    const initialStatuses: Record<string, boolean> = {};
+    const initialStatuses: Record<number, boolean> = {};
     order.items.forEach((item) => {
-      initialStatuses[item.id] = item.ready;
+      initialStatuses[item.order_item_id] = item.ready;
     });
     setItemStatuses(initialStatuses);
   };
 
-  const handleToggleItemReady = (itemId: string) => {
+  const handleToggleItemReady = (orderItemId: number) => {
     try {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
     }
     setItemStatuses((prev) => ({
       ...prev,
-      [itemId]: !prev[itemId],
+      [orderItemId]: !prev[orderItemId],
     }));
+  };
+
+  const resolveActiveBatch = (orderId: number, item: ApprovedPickingItem): PickingBatchOption | null => {
+    const overrideBatchId = batchOverrides[orderId]?.[item.order_item_id];
+    if (overrideBatchId) {
+      const found = item.available_batches.find((b) => b.id === overrideBatchId);
+      if (found) return found;
+    }
+    return item.fefo_suggested_batch;
+  };
+
+  const handleSelectBatchOverride = (orderId: number, orderItemId: number, batchId: number) => {
+    setBatchOverrides((prev) => ({
+      ...prev,
+      [orderId]: {
+        ...(prev[orderId] ?? {}),
+        [orderItemId]: batchId,
+      },
+    }));
+    setBatchPickerItem(null);
   };
 
   const handleCompleteOrder = async () => {
     if (!selectedOrder) return;
 
-    const allReady = selectedOrder.items.every((it) => itemStatuses[it.id]);
+    const allReady = selectedOrder.items.every((it) => itemStatuses[it.order_item_id]);
     if (!allReady) {
       Alert.alert(
         'Ítems Pendientes',
-        'Aún faltan productos por marcar como listos en la estiba. Completa la lista antes de descontar inventario.'
+        'Aún faltan productos por marcar como listos en la estiba. Completa la lista antes de descontar inventario.',
       );
       return;
     }
 
     Alert.alert(
-      'Completar Alistamiento',
-      `¿Confirmas que la estiba del pedido ${selectedOrder.order_number} está lista? El inventario se descontará automáticamente de la bodega.`,
+      'Completar Alistamiento FEFO',
+      `¿Confirmas que la estiba del pedido ${selectedOrder.order_number} está lista? Se descontará stock FEFO real de MySQL y el pedido pasará a tránsito.`,
       [
         { text: 'Revisar estiba', style: 'cancel' },
         {
@@ -94,35 +144,36 @@ export default function WarehousePickingScreen() {
           onPress: async () => {
             setCompleting(true);
             try {
-              const res = await warehouseService.completeOrderPicking(selectedOrder.id);
+              const overridesForOrder = batchOverrides[selectedOrder.id];
+              const res = await warehouseService.completeOrderPicking(
+                selectedOrder.id,
+                overridesForOrder,
+              );
               Alert.alert('¡Alistamiento Completado!', res.message, [
                 {
                   text: 'Volver a Pedidos',
                   onPress: () => {
-                    setOrders((prev) =>
-                      prev.map((o) =>
-                        o.id === selectedOrder.id
-                          ? { ...o, status: 'COMPLETED', pallet_ready: true }
-                          : o
-                      )
-                    );
                     setSelectedOrder(null);
+                    setLoading(true);
+                    void loadOrders();
                   },
                 },
               ]);
+            } catch (err) {
+              Alert.alert('Error al Descontar Inventario', getApiErrorMessage(err));
             } finally {
               setCompleting(false);
             }
           },
         },
-      ]
+      ],
     );
   };
 
   if (loading) {
     return (
       <View style={[styles.center, { paddingTop: insets.top }]}>
-        <ActivityIndicator color="#38BDF8" size="large" />
+        <ActivityIndicator color={colors.primary} size="large" />
         <Text style={styles.loadingText}>Cargando pedidos aprobados para alistamiento...</Text>
       </View>
     );
@@ -130,22 +181,24 @@ export default function WarehousePickingScreen() {
 
   if (selectedOrder) {
     const totalItems = selectedOrder.items.length;
-    const readyItemsCount = selectedOrder.items.filter((it) => itemStatuses[it.id]).length;
+    const readyItemsCount = selectedOrder.items.filter(
+      (it) => itemStatuses[it.order_item_id],
+    ).length;
     const allItemsReady = totalItems > 0 && readyItemsCount === totalItems;
-    const progressPercent = Math.round((readyItemsCount / totalItems) * 100);
+    const progressPercent = totalItems > 0 ? Math.round((readyItemsCount / totalItems) * 100) : 0;
 
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
         <View style={styles.header}>
           <Pressable onPress={() => setSelectedOrder(null)} style={styles.backBtn}>
-            <Ionicons color="#FFFFFF" name="arrow-back" size={24} />
+            <Ionicons color={colors.executiveDeep} name="arrow-back" size={22} />
           </Pressable>
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={styles.headerCustomerTitle}>
               Cliente: {selectedOrder.customer_name}
             </Text>
             <Text style={styles.headerSub}>
-              Pedido {selectedOrder.order_number} · Checklist de Estiba
+              Pedido {selectedOrder.order_number} · Checklist FEFO
             </Text>
           </View>
           <View style={styles.badgePicking}>
@@ -155,21 +208,21 @@ export default function WarehousePickingScreen() {
 
         <View style={styles.orderMetaCard}>
           <View style={styles.metaRow}>
-            <Ionicons color="#38BDF8" name="location-outline" size={16} />
+            <Ionicons color={colors.primary} name="location-outline" size={16} />
             <Text numberOfLines={1} style={styles.metaText}>
-              Destino: {selectedOrder.destination}
+              Destino: {selectedOrder.destination} ({selectedOrder.delivery_zone ?? 'Popayán'})
             </Text>
           </View>
           <View style={styles.metaRow}>
-            <Ionicons color="#10B981" name="car-outline" size={16} />
+            <Ionicons color={colors.success} name="car-outline" size={16} />
             <Text style={styles.metaText}>
               Conductor: {selectedOrder.driver_name} · {selectedOrder.vehicle}
             </Text>
           </View>
           <View style={styles.zeroScanNotice}>
-            <Ionicons color="#34D399" name="flash" size={14} />
+            <Ionicons color={colors.success} name="flash" size={14} />
             <Text style={styles.zeroScanNoticeText}>
-              Cero escáneres: Carga las cajas físicas y marca [ ✔️ Listo ] por línea.
+              Cero escáneres: Recoge el lote FEFO sugerido y marca [ Listo ] por línea.
             </Text>
           </View>
         </View>
@@ -189,25 +242,34 @@ export default function WarehousePickingScreen() {
             <View
               style={[
                 styles.progressBarFill,
-                { width: `${progressPercent}%`, backgroundColor: allItemsReady ? '#10B981' : '#38BDF8' },
+                {
+                  width: `${progressPercent}%`,
+                  backgroundColor: allItemsReady ? colors.success : colors.primary,
+                },
               ]}
-            />
+            >
+              <ExecutiveGradient variant={allItemsReady ? 'success' : 'progress'} />
+            </View>
           </View>
         </View>
 
         <ScrollView contentContainerStyle={styles.checklistScroll} showsVerticalScrollIndicator={false}>
           {selectedOrder.items.map((item: ApprovedPickingItem) => {
-            const isReady = !!itemStatuses[item.id];
+            const isReady = !!itemStatuses[item.order_item_id];
+            const activeBatch = resolveActiveBatch(selectedOrder.id, item);
+            const isOverridden = Boolean(batchOverrides[selectedOrder.id]?.[item.order_item_id]);
+            const physicalZone =
+              activeBatch?.storage_zone || item.storage_zone || item.location || 'Bodega';
 
             return (
               <View
-                key={item.id}
+                key={item.order_item_id}
                 style={[styles.checklistItemCard, isReady && styles.checklistItemReady]}
               >
                 <View style={styles.itemInfoCol}>
                   <View style={styles.locationBadgeRow}>
-                    <Ionicons color="#38BDF8" name="navigate" size={12} />
-                    <Text style={styles.locationBadgeText}>{item.location}</Text>
+                    <Ionicons color={colors.primary} name="navigate" size={12} />
+                    <Text style={styles.locationBadgeText}>Zona: {physicalZone}</Text>
                   </View>
 
                   <Text style={[styles.itemProductName, isReady && styles.itemProductNameReady]}>
@@ -215,7 +277,7 @@ export default function WarehousePickingScreen() {
                   </Text>
 
                   <View style={styles.itemSkuQtyRow}>
-                    <Text style={styles.itemSkuText}>SKU: {item.sku}</Text>
+                    <Text style={styles.itemSkuText}>SKU: {item.sku || '—'}</Text>
                     <View style={styles.qtyBadge}>
                       <Text style={styles.qtyBadgeLabel}>Recoger:</Text>
                       <Text style={styles.qtyBadgeAmount}>
@@ -223,23 +285,61 @@ export default function WarehousePickingScreen() {
                       </Text>
                     </View>
                   </View>
+
+                  {activeBatch ? (
+                    <View style={[styles.fefoBatchBox, isOverridden && styles.fefoBatchBoxOverride]}>
+                      <Ionicons
+                        color={isOverridden ? '#B45309' : colors.success}
+                        name={isOverridden ? 'swap-horizontal' : 'shield-checkmark'}
+                        size={14}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.fefoBatchCode}>
+                          {isOverridden ? 'Lote Manual: ' : 'Lote FEFO: '}
+                          {activeBatch.batch_code}
+                        </Text>
+                        <Text style={styles.fefoBatchMeta}>
+                          Vence: {activeBatch.expiration_date ?? 'N/A'} · Disp: {activeBatch.available_quantity} {item.unit}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={styles.fefoBatchMissingBox}>
+                      <Ionicons color={colors.dangerDark} name="alert-circle" size={14} />
+                      <Text style={styles.fefoBatchMissingText}>
+                        Sin lote apto en bodega (verificar existencias)
+                      </Text>
+                    </View>
+                  )}
+
+                  {item.available_batches && item.available_batches.length > 1 ? (
+                    <Pressable
+                      onPress={() => setBatchPickerItem(item)}
+                      style={styles.changeBatchLink}
+                    >
+                      <Ionicons color={colors.primary} name="swap-horizontal" size={14} />
+                      <Text style={styles.changeBatchLinkText}>
+                        Cambiar lote ({item.available_batches.length} disponibles)
+                      </Text>
+                    </Pressable>
+                  ) : null}
                 </View>
 
                 <Pressable
-                  onPress={() => handleToggleItemReady(item.id)}
+                  onPress={() => handleToggleItemReady(item.order_item_id)}
                   style={({ pressed }) => [
                     styles.readyBtn,
                     isReady && styles.readyBtnChecked,
-                    pressed && { transform: [{ scale: 0.95 }] },
+                    pressed && { transform: [{ translateY: 1 }, { scale: 0.97 }] },
                   ]}
                 >
                   <Ionicons
-                    color={isReady ? '#04150F' : '#38BDF8'}
+                    color={isReady ? '#FFFFFF' : colors.primary}
                     name={isReady ? 'checkmark-circle' : 'checkmark-circle-outline'}
                     size={22}
                   />
                   <Text style={[styles.readyBtnText, isReady && styles.readyBtnTextChecked]}>
-                    {isReady ? 'Listo' : '✔️ Listo'}
+                    {isReady ? 'Listo' : 'Listo'}
                   </Text>
                 </Pressable>
               </View>
@@ -252,19 +352,76 @@ export default function WarehousePickingScreen() {
             style={({ pressed }) => [
               styles.completeBtn,
               !allItemsReady && styles.completeBtnDisabled,
-              pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] },
+              pressed && { opacity: 0.9, transform: [{ translateY: 2 }, { scale: 0.99 }] },
             ]}
           >
-            <Ionicons color="#04150F" name="cube" size={22} />
+            <ExecutiveGradient variant="bright" />
+            <Ionicons color="#FFFFFF" name="cube" size={22} />
             <Text style={styles.completeBtnText}>
               {completing
-                ? 'Descontando inventario...'
+                ? 'Descontando inventario FEFO...'
                 : 'Finalizar Pedido y Descontar Inventario'}
             </Text>
           </Pressable>
 
           <View style={{ height: 40 }} />
         </ScrollView>
+
+        <Modal
+          animationType="slide"
+          transparent
+          visible={Boolean(batchPickerItem)}
+          onRequestClose={() => setBatchPickerItem(null)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.modalTitle}>Seleccionar Lote de Excepción</Text>
+                  <Text style={styles.modalSub}>{batchPickerItem?.product_name}</Text>
+                </View>
+                <Pressable onPress={() => setBatchPickerItem(null)} style={styles.modalCloseBtn}>
+                  <Ionicons color={colors.textSecondary} name="close" size={20} />
+                </Pressable>
+              </View>
+
+              <ScrollView contentContainerStyle={{ gap: 8 }}>
+                {batchPickerItem?.available_batches.map((b, idx) => {
+                  const currentId = resolveActiveBatch(selectedOrder.id, batchPickerItem)?.id;
+                  const selected = currentId === b.id;
+
+                  return (
+                    <Pressable
+                      key={b.id}
+                      onPress={() =>
+                        handleSelectBatchOverride(
+                          selectedOrder.id,
+                          batchPickerItem.order_item_id,
+                          b.id,
+                        )
+                      }
+                      style={[styles.batchOptionRow, selected && styles.batchOptionRowSelected]}
+                    >
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={styles.batchOptionCode}>
+                          {b.batch_code} {idx === 0 ? '(FEFO Recomendado)' : ''}
+                        </Text>
+                        <Text style={styles.batchOptionMeta}>
+                          Zona: {b.storage_zone || 'General'} · Vence: {b.expiration_date ?? 'N/A'} · Stock: {b.available_quantity} {batchPickerItem.unit}
+                        </Text>
+                      </View>
+                      {selected ? (
+                        <Ionicons color={colors.success} name="checkmark-circle" size={22} />
+                      ) : (
+                        <Ionicons color={colors.textMuted} name="ellipse-outline" size={22} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
       </View>
     );
   }
@@ -273,86 +430,129 @@ export default function WarehousePickingScreen() {
     <View style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.header}>
         <Pressable onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons color="#FFFFFF" name="arrow-back" size={24} />
+          <Ionicons color={colors.executiveDeep} name="arrow-back" size={22} />
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>📦 Alistamiento de Pedidos</Text>
-          <Text style={styles.headerSub}>Despacho sin escáner · Checklist por Cliente</Text>
+          <Text style={styles.headerSub}>Despacho FEFO real · Checklist por Cliente</Text>
         </View>
         <View style={styles.badgeCount}>
-          <Text style={styles.badgeCountText}>{orders.length} Pedidos</Text>
-        </View>
-      </View>
-
-      <View style={styles.introBanner}>
-        <Ionicons color="#38BDF8" name="file-tray-stacked" size={24} />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.introBannerTitle}>Pedidos Asignados para Alistamiento</Text>
-          <Text style={styles.introBannerSub}>
-            Entra al pedido del cliente, recoge los productos en estiba y marca [ ✔️ Listo ]. El sistema descontará el inventario automáticamente.
+          <Text style={styles.badgeCountText}>
+            {orders.length} {orders.length === 1 ? 'Pedido' : 'Pedidos'}
           </Text>
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {orders.map((order) => {
-          const isCompleted = order.status === 'COMPLETED' || order.pallet_ready;
-          const totalUnits = order.items.reduce((sum, it) => sum + it.quantity, 0);
+      <View style={styles.introBanner}>
+        <Ionicons color={colors.primary} name="file-tray-stacked" size={24} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.introBannerTitle}>Pedidos Asignados para Alistamiento</Text>
+          <Text style={styles.introBannerSub}>
+            Entra al pedido del cliente, recoge los lotes FEFO indicados y marca [ Listo ].
+          </Text>
+        </View>
+      </View>
 
-          return (
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        refreshControl={
+          <RefreshControl
+            colors={[colors.primary]}
+            onRefresh={onRefresh}
+            refreshing={refreshing}
+            tintColor={colors.primary}
+          />
+        }
+        showsVerticalScrollIndicator={false}
+      >
+        {error ? (
+          <View style={styles.errorBanner}>
+            <Ionicons color={colors.dangerDark} name="cloud-offline-outline" size={24} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.errorTitle}>No se pudieron cargar los pedidos</Text>
+              <Text style={styles.errorSub}>{error}</Text>
+            </View>
             <Pressable
-              key={order.id}
-              disabled={isCompleted}
-              onPress={() => handleSelectOrder(order)}
-              style={({ pressed }) => [
-                styles.orderCard,
-                isCompleted && styles.orderCardCompleted,
-                pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] },
-              ]}
+              onPress={() => {
+                setLoading(true);
+                void loadOrders();
+              }}
+              style={styles.retryBtn}
             >
-              <View style={styles.orderCardTopRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.orderCustomerLabel}>
-                    Cliente: <Text style={styles.orderCustomerHighlight}>{order.customer_name}</Text>
-                  </Text>
-                  <Text style={styles.orderCardNumber}>Pedido: {order.order_number}</Text>
-                </View>
-                <View style={isCompleted ? styles.statusBadgeCompleted : styles.statusBadgePending}>
-                  <Text style={isCompleted ? styles.statusBadgeCompletedText : styles.statusBadgePendingText}>
-                    {isCompleted ? 'DESCONTADO' : 'POR ALISTAR'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.orderCardMeta}>
-                <View style={styles.cardMetaRow}>
-                  <Ionicons color="#94A3B8" name="location-outline" size={14} />
-                  <Text numberOfLines={1} style={styles.cardMetaText}>
-                    {order.destination}
-                  </Text>
-                </View>
-                <View style={styles.cardMetaRow}>
-                  <Ionicons color="#10B981" name="car-outline" size={14} />
-                  <Text style={styles.cardMetaText}>
-                    Conductor: {order.driver_name} · {order.vehicle}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.orderCardFooter}>
-                <Text style={styles.itemsSummaryText}>
-                  📋 {order.items.length} productos ({totalUnits} cajas/pacas)
-                </Text>
-
-                <View style={styles.actionPill}>
-                  <Text style={styles.actionPillText}>
-                    {isCompleted ? 'Alistado' : 'Abrir Checklist →'}
-                  </Text>
-                </View>
-              </View>
+              <Text style={styles.retryBtnText}>Reintentar</Text>
             </Pressable>
-          );
-        })}
+          </View>
+        ) : orders.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Ionicons color={colors.success} name="checkmark-done-circle-outline" size={48} />
+            <Text style={styles.emptyTitle}>Sin pedidos pendientes por alistar</Text>
+            <Text style={styles.emptySub}>
+              Cuando el Supervisor Logístico asigne nuevos pedidos a ruta, aparecerán aquí automáticamente.
+            </Text>
+          </View>
+        ) : (
+          orders.map((order) => {
+            const totalUnits = order.items.reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+            const formattedTotal = Number(totalUnits.toFixed(2));
+            const uniqueUnits = Array.from(
+              new Set(order.items.map((it) => (it.unit || 'und').trim()).filter(Boolean)),
+            );
+            const itemsSummaryLabel =
+              uniqueUnits.length === 1
+                ? `${order.items.length} ${order.items.length === 1 ? 'producto' : 'productos'} (${formattedTotal} ${uniqueUnits[0]})`
+                : uniqueUnits.length > 1
+                  ? `${order.items.length} líneas · ${formattedTotal} ${uniqueUnits.slice(0, 2).join('/')}`
+                  : `${order.items.length} productos`;
+
+            return (
+              <Pressable
+                key={order.id}
+                onPress={() => handleSelectOrder(order)}
+                style={({ pressed }) => [
+                  styles.orderCard,
+                  pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] },
+                ]}
+              >
+                <View style={styles.orderCardTopRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.orderCustomerLabel}>
+                      Cliente: <Text style={styles.orderCustomerHighlight}>{order.customer_name}</Text>
+                    </Text>
+                    <Text style={styles.orderCardNumber}>Pedido: {order.order_number}</Text>
+                  </View>
+                  <View style={styles.statusBadgePending}>
+                    <Text style={styles.statusBadgePendingText}>POR ALISTAR</Text>
+                  </View>
+                </View>
+
+                <View style={styles.orderCardMeta}>
+                  <View style={styles.cardMetaRow}>
+                    <Ionicons color={colors.textMuted} name="location-outline" size={14} />
+                    <Text numberOfLines={1} style={styles.cardMetaText}>
+                      {order.destination} · Zona {order.delivery_zone ?? 'Centro'}
+                    </Text>
+                  </View>
+                  <View style={styles.cardMetaRow}>
+                    <Ionicons color={colors.success} name="car-outline" size={14} />
+                    <Text style={styles.cardMetaText}>
+                      Conductor: {order.driver_name} · {order.vehicle}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.orderCardFooter}>
+                  <Text style={styles.itemsSummaryText}>
+                    📋 {itemsSummaryLabel}
+                  </Text>
+
+                  <View style={styles.actionPill}>
+                    <Text style={styles.actionPillText}>Abrir Checklist →</Text>
+                  </View>
+                </View>
+              </Pressable>
+            );
+          })
+        )}
 
         <View style={{ height: 40 }} />
       </ScrollView>
@@ -363,16 +563,16 @@ export default function WarehousePickingScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0B0F19',
+    backgroundColor: colors.background,
   },
   center: {
     flex: 1,
-    backgroundColor: '#0B0F19',
+    backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
   loadingText: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     marginTop: 12,
     fontSize: 14,
     fontWeight: '600',
@@ -381,45 +581,47 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.sm + 2,
     gap: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
-    backgroundColor: '#0F172A',
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
   },
   backBtn: {
     padding: 8,
     borderRadius: radius.sm,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
   },
   headerTitle: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 16,
     fontWeight: '800',
   },
   headerCustomerTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 16,
     fontWeight: '900',
   },
   headerSub: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 12,
   },
   zeroScanNotice: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(52, 211, 153, 0.12)',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    backgroundColor: colors.successSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: radius.sm,
     marginTop: 4,
     borderWidth: 1,
-    borderColor: 'rgba(52, 211, 153, 0.3)',
+    borderColor: colors.successBorder,
   },
   zeroScanNoticeText: {
-    color: '#34D399',
+    color: '#047857',
     fontSize: 11,
     fontWeight: '700',
     flex: 1,
@@ -428,57 +630,62 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    backgroundColor: colors.primarySoft,
     borderWidth: 1,
-    borderColor: '#38BDF8',
+    borderColor: colors.primaryBorder,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: radius.md,
   },
   qtyBadgeLabel: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 11,
     fontWeight: '600',
   },
   qtyBadgeAmount: {
-    color: '#38BDF8',
+    color: colors.executiveDeep,
     fontSize: 15,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   orderCustomerLabel: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 13,
     fontWeight: '600',
   },
   orderCustomerHighlight: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 16,
     fontWeight: '900',
   },
   badgeCount: {
-    backgroundColor: '#1E3A8A',
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radius.pill,
   },
   badgeCountText: {
-    color: '#93C5FD',
+    color: colors.primary,
     fontSize: 11,
     fontWeight: '800',
   },
   badgePicking: {
-    backgroundColor: '#0284C7',
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radius.pill,
   },
   badgePickingText: {
-    color: '#E0F2FE',
+    color: colors.primary,
     fontSize: 11,
     fontWeight: '800',
   },
   introBanner: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,
     padding: 12,
@@ -487,15 +694,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: colors.border,
+    ...softShadow,
   },
   introBannerTitle: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '800',
   },
   introBannerSub: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 11,
     marginTop: 2,
   },
@@ -503,63 +711,95 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: 12,
   },
-  orderCard: {
-    backgroundColor: '#0F172A',
+  errorBanner: {
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
     borderRadius: radius.lg,
     padding: spacing.md,
-    borderWidth: 1.5,
-    borderColor: '#1E293B',
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
-    elevation: 3,
   },
-  orderCardCompleted: {
-    opacity: 0.6,
-    borderColor: '#059669',
+  errorTitle: {
+    color: colors.dangerDark,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  errorSub: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  retryBtn: {
+    backgroundColor: colors.danger,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.md,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  emptyBox: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    padding: spacing.xl,
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...softShadow,
+  },
+  emptyTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  emptySub: {
+    color: colors.textMuted,
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  orderCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 10,
+    ...softShadow,
   },
   orderCardTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
   },
   orderCardNumber: {
-    color: '#38BDF8',
-    fontSize: 17,
+    color: colors.primary,
+    fontSize: 16,
     fontWeight: '900',
   },
-  orderCardCustomer: {
-    color: '#F8FAFC',
-    fontSize: 15,
-    fontWeight: '800',
-    marginTop: 2,
-  },
   statusBadgePending: {
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    backgroundColor: colors.primarySoft,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: '#0284C7',
+    borderColor: colors.primaryBorder,
   },
   statusBadgePendingText: {
-    color: '#38BDF8',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  statusBadgeCompleted: {
-    backgroundColor: '#064E3B',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.pill,
-  },
-  statusBadgeCompletedText: {
-    color: '#34D399',
+    color: colors.primary,
     fontSize: 10,
     fontWeight: '800',
   },
   orderCardMeta: {
     gap: 4,
     borderTopWidth: 1,
-    borderTopColor: '#1E293B',
+    borderTopColor: colors.border,
     paddingTop: 8,
   },
   cardMetaRow: {
@@ -568,7 +808,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   cardMetaText: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 12,
     flex: 1,
   },
@@ -576,30 +816,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginTop: 4,
   },
   itemsSummaryText: {
-    color: '#CBD5E1',
+    color: colors.textSecondary,
     fontSize: 12,
     fontWeight: '700',
+    flex: 1,
   },
   actionPill: {
-    backgroundColor: '#1E293B',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    backgroundColor: colors.primary,
+    borderTopWidth: 1,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 2,
+    borderBottomColor: '#1E3A8A',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: radius.pill,
   },
   actionPillText: {
-    color: '#38BDF8',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
   orderMetaCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
+    borderBottomColor: colors.border,
     gap: 4,
   },
   metaRow: {
@@ -608,16 +854,16 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   metaText: {
-    color: '#CBD5E1',
+    color: colors.textSecondary,
     fontSize: 12,
     flex: 1,
   },
   progressContainer: {
-    backgroundColor: '#111827',
+    backgroundColor: colors.surface,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
+    borderBottomColor: colors.border,
     gap: 6,
   },
   progressRow: {
@@ -626,131 +872,257 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   progressLabel: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '800',
   },
   readyBadge: {
-    backgroundColor: '#064E3B',
+    backgroundColor: colors.successSoft,
+    borderWidth: 1,
+    borderColor: colors.successBorder,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radius.pill,
   },
   readyBadgeText: {
-    color: '#34D399',
+    color: '#047857',
     fontSize: 10,
     fontWeight: '900',
   },
   progressBarBg: {
-    height: 6,
-    backgroundColor: '#1E293B',
+    height: 8,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.pill,
     overflow: 'hidden',
   },
   progressBarFill: {
     height: '100%',
     borderRadius: radius.pill,
+    overflow: 'hidden',
   },
   checklistScroll: {
     padding: spacing.md,
     gap: 12,
   },
   checklistItemCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.md,
-    borderWidth: 1.5,
-    borderColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: colors.border,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+    ...softShadow,
   },
   checklistItemReady: {
-    borderColor: '#059669',
-    backgroundColor: '#022C22',
+    borderColor: colors.successBorder,
+    backgroundColor: colors.successSoft,
   },
   itemInfoCol: {
     flex: 1,
-    gap: 4,
+    gap: 6,
   },
   locationBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     alignSelf: 'flex-start',
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radius.pill,
   },
   locationBadgeText: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 11,
     fontWeight: '800',
   },
   itemProductName: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 16,
     fontWeight: '900',
-    marginTop: 2,
   },
   itemProductNameReady: {
-    color: '#A7F3D0',
+    color: '#047857',
   },
   itemSkuQtyRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 2,
+    gap: 6,
   },
   itemSkuText: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 12,
   },
-  itemQtyBig: {
-    color: '#CBD5E1',
-    fontSize: 14,
+  fefoBatchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.successSoft,
+    borderWidth: 1,
+    borderColor: colors.successBorder,
+    borderRadius: radius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  fefoBatchBoxOverride: {
+    backgroundColor: colors.warningSoft,
+    borderColor: colors.warningBorder,
+  },
+  fefoBatchCode: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  fefoBatchMeta: {
+    color: colors.textSecondary,
+    fontSize: 11,
+  },
+  fefoBatchMissingBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    borderRadius: radius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  fefoBatchMissingText: {
+    color: colors.dangerDark,
+    fontSize: 11,
     fontWeight: '700',
   },
+  changeBatchLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  changeBatchLinkText: {
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+  },
   readyBtn: {
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.primarySoft,
     borderWidth: 1.5,
-    borderColor: '#0284C7',
+    borderColor: colors.primary,
+    borderBottomWidth: 2,
+    borderBottomColor: colors.primaryPressed,
     paddingVertical: 12,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    elevation: 2,
   },
   readyBtnChecked: {
-    backgroundColor: '#10B981',
-    borderColor: '#34D399',
+    backgroundColor: colors.success,
+    borderColor: '#047857',
+    borderTopColor: '#6EE7B7',
+    borderBottomWidth: 3,
+    borderBottomColor: '#047857',
   },
   readyBtnText: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 14,
     fontWeight: '900',
   },
   readyBtnTextChecked: {
-    color: '#04150F',
+    color: '#FFFFFF',
   },
   completeBtn: {
     height: 56,
-    backgroundColor: '#10B981',
+    backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.primaryPressed,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
     borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
     marginTop: 12,
-    elevation: 4,
+    overflow: 'hidden',
+    ...executiveShadow,
   },
   completeBtnDisabled: {
-    opacity: 0.5,
+    opacity: 0.55,
   },
   completeBtnText: {
-    color: '#04150F',
+    color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '900',
     textAlign: 'center',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'flex-end',
+  },
+  modalCard: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    borderTopWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    maxHeight: '75%',
+    gap: 12,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  modalTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  modalSub: {
+    color: colors.textMuted,
+    fontSize: 12,
+  },
+  modalCloseBtn: {
+    padding: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceAlt,
+  },
+  batchOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: 12,
+  },
+  batchOptionRowSelected: {
+    borderColor: colors.successBorder,
+    backgroundColor: colors.successSoft,
+  },
+  batchOptionCode: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  batchOptionMeta: {
+    color: colors.textSecondary,
+    fontSize: 12,
   },
 });

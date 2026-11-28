@@ -5,12 +5,20 @@ namespace App\Http\Controllers;
 use App\Models\Batch;
 use App\Models\Recipe;
 use App\Models\Ingredient;
+use App\Models\InventoryMovement;
+use App\Models\ProductionLotConsumption;
 use App\Models\ProductionOrder;
 use App\Models\FloorWaste;
 use App\Models\User;
+use App\Services\AuditLogService;
+use App\Services\InventoryMovementService;
+use App\Services\UnitConversionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class MicroCostController extends Controller
 {
@@ -54,42 +62,73 @@ class MicroCostController extends Controller
             return $this->forbidden();
         }
 
-        $request->validate([
+        $data = $request->validate([
             'name' => 'required|string|max:255',
             'waste_percentage' => 'required|numeric|between:0,100',
+            'base_yield_kg' => 'nullable|numeric|min:0.0001',
+            'shelf_life_days' => 'nullable|integer|min:1|max:3650',
+            'waste_tolerance_pct' => 'nullable|numeric|between:0,100',
+            'output_ingredient_id' => 'nullable|exists:ingredients,id',
             'ingredients' => 'required|array|min:1',
             'ingredients.*.ingredient_id' => 'required|exists:ingredients,id',
             'ingredients.*.quantity' => 'required|numeric|min:0.0001',
-            'ingredients.*.unit' => 'nullable|string|max:30',
-        ]);
-
-        $recipe = Recipe::create([
-            'name' => $request->name,
-            'waste_percentage' => (float) $request->waste_percentage,
+            'ingredients.*.unit' => 'required|in:kg,g,litro,ml,unidad',
         ]);
 
         $syncData = [];
-        foreach ($request->ingredients as $ing) {
-            $ingredientModel = Ingredient::find($ing['ingredient_id']);
+        $computedMassKg = 0.0;
+        $computedFallback = 0.0;
+
+        foreach ($data['ingredients'] as $ing) {
+            $ingredientModel = Ingredient::findOrFail($ing['ingredient_id']);
+            $qty = (float) $ing['quantity'];
+            $unit = (string) $ing['unit'];
+
+            // Valida compatibilidad de unidades (lanza ValidationException 422 si son incompatibles)
+            UnitConversionService::convert($qty, $unit, (string) $ingredientModel->unit);
+
+            $mass = UnitConversionService::toMassKg($qty, $unit);
+            if ($mass !== null) {
+                $computedMassKg += $mass;
+            }
+            $computedFallback += $qty;
+
             $unitCost = isset($ing['unit_cost']) && $ing['unit_cost'] > 0
                 ? (float) $ing['unit_cost']
-                : (float) ($ingredientModel?->cost_per_unit ?? 0);
-            $unit = $ing['unit'] ?? $ing['unidad'] ?? $ingredientModel?->unit ?? 'kg';
+                : (float) ($ingredientModel->cost_per_unit ?? 0);
 
             $syncData[$ing['ingredient_id']] = [
-                'quantity' => (float) ($ing['quantity'] ?? $ing['cantidad']),
+                'quantity' => $qty,
                 'unit' => $unit,
                 'unit_cost' => $unitCost,
             ];
         }
 
-        $recipe->ingredients()->sync($syncData);
-        $recipe->load('ingredients');
+        $baseYield = isset($data['base_yield_kg']) && (float) $data['base_yield_kg'] > 0
+            ? (float) $data['base_yield_kg']
+            : ($computedMassKg > 0 ? round($computedMassKg, 4) : max(round($computedFallback, 4), 1.0));
+
+        $recipe = DB::transaction(function () use ($data, $baseYield, $syncData) {
+            $recipe = Recipe::create([
+                'name' => trim($data['name']),
+                'waste_percentage' => (float) $data['waste_percentage'],
+                'base_yield_kg' => $baseYield,
+                'shelf_life_days' => isset($data['shelf_life_days']) ? (int) $data['shelf_life_days'] : 15,
+                'waste_tolerance_pct' => isset($data['waste_tolerance_pct']) ? (float) $data['waste_tolerance_pct'] : 3.00,
+                'output_ingredient_id' => $data['output_ingredient_id'] ?? null,
+            ]);
+
+            $recipe->ingredients()->sync($syncData);
+
+            return $recipe;
+        });
+
+        $recipe->load(['ingredients', 'outputIngredient']);
         $recipe->append(['stock_check']);
 
         return response()->json([
             'recipe' => $recipe,
-            'message' => 'Receta guardada exitosamente con BOM y costeo integrado',
+            'message' => 'Receta guardada exitosamente con BOM y ficha técnica integrada',
         ], 201);
     }
 
@@ -100,53 +139,80 @@ class MicroCostController extends Controller
             return $this->forbidden();
         }
 
-        $request->validate([
+        $data = $request->validate([
             'name' => 'sometimes|string|max:255',
             'waste_percentage' => 'sometimes|numeric|between:0,100',
+            'base_yield_kg' => 'sometimes|numeric|min:0.0001',
+            'shelf_life_days' => 'sometimes|integer|min:1|max:3650',
+            'waste_tolerance_pct' => 'sometimes|numeric|between:0,100',
+            'output_ingredient_id' => 'nullable|exists:ingredients,id',
             'ingredients' => 'sometimes|array|min:1',
             'ingredients.*.ingredient_id' => 'required_with:ingredients|exists:ingredients,id',
             'ingredients.*.quantity' => 'required_with:ingredients|numeric|min:0.0001',
+            'ingredients.*.unit' => 'required_with:ingredients|in:kg,g,litro,ml,unidad',
         ]);
 
-        $recipe = Recipe::with('ingredients')->findOrFail($id);
-        $recipe->fill($request->only(['name', 'waste_percentage']));
-        $recipe->save();
-
+        $syncData = null;
         if ($request->has('ingredients')) {
             $syncData = [];
-            foreach ($request->ingredients as $ing) {
-                $ingredientModel = Ingredient::find($ing['ingredient_id']);
+            foreach ($data['ingredients'] as $ing) {
+                $ingredientModel = Ingredient::findOrFail($ing['ingredient_id']);
+                $qty = (float) $ing['quantity'];
+                $unit = (string) $ing['unit'];
+
+                UnitConversionService::convert($qty, $unit, (string) $ingredientModel->unit);
+
                 $unitCost = isset($ing['unit_cost']) && $ing['unit_cost'] > 0
                     ? (float) $ing['unit_cost']
-                    : (float) ($ingredientModel?->cost_per_unit ?? 0);
-                $unit = $ing['unit'] ?? $ing['unidad'] ?? $ingredientModel?->unit ?? 'kg';
+                    : (float) ($ingredientModel->cost_per_unit ?? 0);
 
                 $syncData[$ing['ingredient_id']] = [
-                    'quantity' => (float) ($ing['quantity'] ?? $ing['cantidad']),
+                    'quantity' => $qty,
                     'unit' => $unit,
                     'unit_cost' => $unitCost,
                 ];
             }
-            $recipe->ingredients()->sync($syncData);
-            $recipe->load('ingredients');
         }
 
+        $recipe = DB::transaction(function () use ($id, $request, $syncData) {
+            $recipe = Recipe::with('ingredients')->findOrFail($id);
+            $recipe->fill($request->only([
+                'name',
+                'waste_percentage',
+                'base_yield_kg',
+                'shelf_life_days',
+                'waste_tolerance_pct',
+                'output_ingredient_id',
+            ]));
+            $recipe->save();
+
+            if ($syncData !== null) {
+                $recipe->ingredients()->sync($syncData);
+            }
+
+            return $recipe;
+        });
+
+        $recipe->load(['ingredients', 'outputIngredient']);
         $recipe->append(['stock_check']);
 
         return response()->json(['recipe' => $recipe, 'message' => 'Receta actualizada']);
     }
 
-    // Llenado de CRUDs (destroy / destroyRecipe - Eliminar): busca la receta por id, la elimina de la base de datos y retorna confirmacion en JSON
+    // Llenado de CRUDs (destroy / destroyRecipe - Eliminar): busca la receta por id, la desactiva en softDeletes y registra auditoria
     public function destroyRecipe($id)
     {
-        if (! $this->checkModule('recipes_production') || ! $this->canDelete()) {
+        if (! $this->checkModule('recipes_production') || (! Gate::allows('recipes.deactivate') && ! $this->canDelete())) {
             return $this->forbidden();
         }
 
         $recipe = Recipe::findOrFail($id);
+        $oldName = $recipe->name;
         $recipe->delete();
 
-        return response()->json(['message' => 'Receta eliminada']);
+        AuditLogService::log('recipe.deactivated', 'Recipe', (int) $id, ['name' => $oldName], ['deleted' => true]);
+
+        return response()->json(['message' => 'Receta desactivada correctamente']);
     }
 
     public function simulateScale(Request $request)
@@ -161,39 +227,60 @@ class MicroCostController extends Controller
         ]);
 
         $recipe = Recipe::with('ingredients')->findOrFail($request->recipe_id);
+        $today = now()->toDateString();
 
-        $baseQuantity = max((float) $recipe->ingredients->sum('pivot.quantity'), 0.001);
-        $scaleFactor = (float) $request->quantity_kg / $baseQuantity;
+        $baseYield = (float) $recipe->base_yield_kg > 0
+            ? (float) $recipe->base_yield_kg
+            : max((float) $recipe->ingredients->sum('pivot.quantity'), 0.001);
 
-        $ingredientDetails = $recipe->ingredients->map(function ($ingredient) use ($scaleFactor) {
-            $scaledQuantity = $ingredient->pivot->quantity * $scaleFactor;
-            $scaledCost = $ingredient->pivot->unit_cost * $scaledQuantity;
+        $scaleFactor = (float) $request->quantity_kg / $baseYield;
+        $baseTotalCost = 0.0;
+
+        $ingredientDetails = $recipe->ingredients->map(function ($ingredient) use ($scaleFactor, $today, &$baseTotalCost) {
+            $pivotQty = (float) $ingredient->pivot->quantity;
+            $fromUnit = (string) ($ingredient->pivot->unit ?: $ingredient->unit);
+            $baseUnit = (string) $ingredient->unit;
+
+            try {
+                $baseQtyInBaseUnit = UnitConversionService::convert($pivotQty, $fromUnit, $baseUnit);
+            } catch (ValidationException $e) {
+                $baseQtyInBaseUnit = $pivotQty;
+            }
+
+            $unitCost = (float) ($ingredient->pivot->unit_cost ?: $ingredient->cost_per_unit);
+            $baseTotalCost += ($baseQtyInBaseUnit * $unitCost);
+
+            $scaledQuantity = round($baseQtyInBaseUnit * $scaleFactor, 4);
+            $scaledCost = $unitCost * $scaledQuantity;
+
             $available = (float) Batch::where('ingredient_id', $ingredient->id)
-                ->where('expiration_date', '>=', now())->sum('quantity');
+                ->where('is_quarantined', false)
+                ->whereDate('expiration_date', '>=', $today)
+                ->sum('quantity');
 
             return [
                 'ingredient_id' => $ingredient->id,
                 'name' => $ingredient->name,
-                'unit' => $ingredient->unit,
-                'base_quantity' => $ingredient->pivot->quantity,
-                'scaled_quantity' => round($scaledQuantity, 4),
-                'unit_cost' => $ingredient->pivot->unit_cost,
+                'unit' => $baseUnit,
+                'base_quantity' => $baseQtyInBaseUnit,
+                'scaled_quantity' => $scaledQuantity,
+                'unit_cost' => $unitCost,
                 'scaled_cost' => round($scaledCost, 2),
                 'available_in_stock' => round($available, 4),
                 'has_stock' => $available >= $scaledQuantity,
             ];
         });
 
-        $baseTotalCost = $recipe->ingredients->sum(fn($i) => $i->pivot->quantity * $i->pivot->unit_cost);
-        $totalCost = $baseTotalCost * $scaleFactor * (1 + ($recipe->waste_percentage / 100));
+        $wasteAmount = $baseTotalCost * $scaleFactor * ((float) $recipe->waste_percentage / 100);
+        $totalCost = ($baseTotalCost * $scaleFactor) + $wasteAmount;
         $costPerKg = $totalCost / (float) $request->quantity_kg;
-        $wasteAmount = $totalCost * ($recipe->waste_percentage / 100);
 
-        $missing = $ingredientDetails->filter(fn($i) => ! $i['has_stock'])->values();
+        $missing = $ingredientDetails->filter(fn ($i) => ! $i['has_stock'])->values();
 
         return response()->json([
             'recipe_id' => $recipe->id,
             'recipe_name' => $recipe->name,
+            'base_yield_kg' => $baseYield,
             'target_quantity_kg' => (float) $request->quantity_kg,
             'scale_factor' => round($scaleFactor, 4),
             'ingredients' => $ingredientDetails,
@@ -215,18 +302,35 @@ class MicroCostController extends Controller
             return $this->forbidden();
         }
 
-        $ingredients = Ingredient::withSum('batches as total_stock', 'quantity')->get();
+        $today = now()->toDateString();
+
+        $ingredients = Ingredient::withSum('batches as total_stock', 'quantity')
+            ->withSum(['batches as available_stock' => fn ($q) => $q
+                ->where('is_quarantined', false)
+                ->whereDate('expiration_date', '>=', $today)], 'quantity')
+            ->orderBy('name')
+            ->get();
 
         return response()->json(['ingredients' => $ingredients]);
     }
 
     protected function computeStockCheck(Recipe $recipe): array
     {
-        $items = $recipe->ingredients->map(function ($ingredient) {
-            $required = (float) $ingredient->pivot->quantity;
+        $today = now()->toDateString();
+
+        $items = $recipe->ingredients->map(function ($ingredient) use ($today) {
+            $pivotQty = (float) $ingredient->pivot->quantity;
+            $fromUnit = (string) ($ingredient->pivot->unit ?: $ingredient->unit);
+
+            try {
+                $required = UnitConversionService::convert($pivotQty, $fromUnit, (string) $ingredient->unit);
+            } catch (ValidationException $e) {
+                $required = $pivotQty;
+            }
 
             $available = (float) Batch::where('ingredient_id', $ingredient->id)
-                ->where('expiration_date', '>=', now())
+                ->where('is_quarantined', false)
+                ->whereDate('expiration_date', '>=', $today)
                 ->sum('quantity');
 
             $diff = round($available - $required, 4);
@@ -243,7 +347,7 @@ class MicroCostController extends Controller
             ];
         })->values();
 
-        $missing = $items->filter(fn($i) => ! $i['enough'])->values();
+        $missing = $items->filter(fn ($i) => ! $i['enough'])->values();
         $sufficient = $missing->isEmpty();
 
         return [
@@ -261,8 +365,13 @@ class MicroCostController extends Controller
             return $this->forbidden();
         }
 
-        $query = ProductionOrder::with(['recipe.ingredients', 'supervisor', 'outputBatch.ingredient'])
-            ->orderBy('created_at', 'desc');
+        $query = ProductionOrder::with([
+            'recipe.ingredients',
+            'supervisor',
+            'outputBatch.ingredient',
+            'lotConsumptions.rawBatch',
+            'lotConsumptions.ingredient',
+        ])->orderBy('created_at', 'desc');
 
         if ($request->filled('status') && $request->status !== 'all') {
             $query->where('status', $request->status);
@@ -285,66 +394,184 @@ class MicroCostController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        $recipe = Recipe::with('ingredients')->findOrFail($request->recipe_id);
+        return DB::transaction(function () use ($request) {
+            $recipe = Recipe::with('ingredients')->findOrFail($request->recipe_id);
+            $today = now()->toDateString();
 
-        $baseQuantity = max((float) $recipe->ingredients->sum('pivot.quantity'), 0.001);
-        $scaleFactor = (float) $request->target_quantity / $baseQuantity;
+            $baseYield = (float) $recipe->base_yield_kg > 0
+                ? (float) $recipe->base_yield_kg
+                : max((float) $recipe->ingredients->sum('pivot.quantity'), 0.001);
 
-        $bomSnapshot = $recipe->ingredients->map(function ($ingredient) use ($scaleFactor) {
-            $theoreticalQty = round($ingredient->pivot->quantity * $scaleFactor, 4);
-            $unitCost = (float) ($ingredient->pivot->unit_cost ?: $ingredient->cost_per_unit);
-            $subtotal = round($theoreticalQty * $unitCost, 2);
+            $scaleFactor = (float) $request->target_quantity / $baseYield;
 
-            $available = (float) Batch::where('ingredient_id', $ingredient->id)
-                ->where('is_quarantined', false)
-                ->where('expiration_date', '>=', now())
-                ->sum('quantity');
+            $requirements = [];
+            $shortages = [];
 
-            return [
-                'ingredient_id' => $ingredient->id,
-                'name' => $ingredient->name,
-                'unit' => $ingredient->pivot->unit ?: $ingredient->unit,
-                'base_quantity' => (float) $ingredient->pivot->quantity,
-                'theoretical_quantity' => $theoreticalQty,
-                'unit_cost' => $unitCost,
-                'theoretical_subtotal' => $subtotal,
-                'available_in_stock' => round($available, 4),
-                'has_stock' => $available >= $theoreticalQty,
-            ];
-        })->values()->all();
+            foreach ($recipe->ingredients as $ingredient) {
+                $pivotQty = (float) $ingredient->pivot->quantity * $scaleFactor;
+                $fromUnit = (string) ($ingredient->pivot->unit ?: $ingredient->unit);
+                $requiredQty = UnitConversionService::convert($pivotQty, $fromUnit, (string) $ingredient->unit);
 
-        $baseTotalCost = collect($bomSnapshot)->sum('theoretical_subtotal');
-        $wasteMultiplier = 1 + ((float) $recipe->waste_percentage / 100);
-        $theoreticalTotalCost = round($baseTotalCost * $wasteMultiplier, 2);
+                $batches = Batch::where('ingredient_id', $ingredient->id)
+                    ->where('is_quarantined', false)
+                    ->whereDate('expiration_date', '>=', $today)
+                    ->where('quantity', '>', 0)
+                    ->orderBy('expiration_date', 'asc')
+                    ->orderBy('id', 'asc')
+                    ->lockForUpdate()
+                    ->get();
 
-        $datePrefix = 'OP-' . date('Ymd');
-        $todayCount = ProductionOrder::where('order_code', 'like', "{$datePrefix}%")->count() + 1;
-        $orderCode = $datePrefix . '-' . str_pad($todayCount, 3, '0', STR_PAD_LEFT);
+                $available = round((float) $batches->sum('quantity'), 4);
 
-        $order = ProductionOrder::create([
-            'order_code' => $orderCode,
-            'recipe_id' => $recipe->id,
-            'supervisor_id' => Auth::id(),
-            'target_quantity' => (float) $request->target_quantity,
-            'target_unit' => 'kg',
-            'theoretical_cost' => $theoreticalTotalCost,
-            'status' => 'in_progress',
-            'bom_snapshot' => $bomSnapshot,
-            'notes' => $request->notes,
-        ]);
+                if ($available < $requiredQty) {
+                    $missingQty = round($requiredQty - $available, 4);
+                    $shortages[] = [
+                        'ingredient_id' => $ingredient->id,
+                        'name' => $ingredient->name,
+                        'unit' => $ingredient->unit,
+                        'required' => $requiredQty,
+                        'available' => $available,
+                        'missing' => $missingQty,
+                    ];
+                }
 
-        $order->load(['recipe.ingredients', 'supervisor']);
+                $requirements[] = [
+                    'ingredient' => $ingredient,
+                    'required_qty' => $requiredQty,
+                    'available_before' => $available,
+                    'batches' => $batches,
+                ];
+            }
 
-        return response()->json([
-            'order' => $order,
-            'message' => 'Orden de producción emitida correctamente. Lista para impresión.',
-        ], 201);
+            if (! empty($shortages)) {
+                $summaryText = collect($shortages)
+                    ->map(fn ($s) => "{$s['name']} (faltan {$s['missing']} {$s['unit']})")
+                    ->implode(', ');
+
+                return response()->json([
+                    'error' => 'INSUFFICIENT_STOCK',
+                    'message' => "No es posible iniciar la tanda: stock apto insuficiente en {$summaryText}.",
+                    'shortages' => $shortages,
+                ], 422);
+            }
+
+            $datePrefix = 'OP-' . date('Ymd');
+            $todayCount = ProductionOrder::where('order_code', 'like', "{$datePrefix}%")->count() + 1;
+            do {
+                $orderCode = $datePrefix . '-' . str_pad((string) $todayCount, 3, '0', STR_PAD_LEFT);
+                $todayCount++;
+            } while (ProductionOrder::where('order_code', $orderCode)->exists());
+
+            $order = ProductionOrder::create([
+                'order_code' => $orderCode,
+                'recipe_id' => $recipe->id,
+                'supervisor_id' => Auth::id(),
+                'target_quantity' => (float) $request->target_quantity,
+                'target_unit' => 'kg',
+                'theoretical_cost' => 0,
+                'status' => 'in_progress',
+                'bom_snapshot' => [],
+                'notes' => $request->notes,
+                'started_at' => now(),
+            ]);
+
+            $bomSnapshot = [];
+            $totalWipCost = 0.0;
+
+            foreach ($requirements as $req) {
+                $ingredient = $req['ingredient'];
+                $remainingToDeduct = (float) $req['required_qty'];
+                $lineRealCost = 0.0;
+                $lotsUsed = [];
+
+                foreach ($req['batches'] as $batch) {
+                    if ($remainingToDeduct <= 0.00001) {
+                        break;
+                    }
+
+                    $deduct = round(min((float) $batch->quantity, $remainingToDeduct), 4);
+                    if ($deduct <= 0) {
+                        continue;
+                    }
+
+                    $lotCost = (float) $batch->unit_cost;
+                    $batch->quantity = round((float) $batch->quantity - $deduct, 4);
+                    $batch->save();
+
+                    $remainingToDeduct = round($remainingToDeduct - $deduct, 4);
+
+                    ProductionLotConsumption::create([
+                        'production_order_id' => $order->id,
+                        'raw_batch_id' => $batch->id,
+                        'ingredient_id' => $ingredient->id,
+                        'quantity_used' => $deduct,
+                        'unit_cost' => $lotCost,
+                    ]);
+
+                    InventoryMovementService::record(
+                        $batch,
+                        'out_wip',
+                        $deduct,
+                        'ProductionOrder',
+                        $order->id,
+                        "Tránsito a WIP - Orden {$order->order_code}"
+                    );
+
+                    $lineRealCost += round($deduct * $lotCost, 2);
+                    $lotsUsed[] = [
+                        'batch_id' => $batch->id,
+                        'batch_code' => $batch->batch_code,
+                        'quantity' => $deduct,
+                        'unit_cost' => $lotCost,
+                    ];
+                }
+
+                $totalWipCost += $lineRealCost;
+                $avgUnitCost = $req['required_qty'] > 0
+                    ? round($lineRealCost / $req['required_qty'], 2)
+                    : (float) $ingredient->cost_per_unit;
+
+                $bomSnapshot[] = [
+                    'ingredient_id' => $ingredient->id,
+                    'name' => $ingredient->name,
+                    'unit' => $ingredient->unit,
+                    'base_quantity' => (float) $ingredient->pivot->quantity,
+                    'theoretical_quantity' => $req['required_qty'],
+                    'unit_cost' => $avgUnitCost,
+                    'theoretical_subtotal' => round($lineRealCost, 2),
+                    'available_in_stock' => $req['available_before'],
+                    'has_stock' => true,
+                    'lots_used' => $lotsUsed,
+                ];
+            }
+
+            $order->bom_snapshot = $bomSnapshot;
+            $order->theoretical_cost = round($totalWipCost, 2);
+            $order->save();
+
+            $order->load([
+                'recipe.ingredients',
+                'supervisor',
+                'lotConsumptions.rawBatch',
+                'lotConsumptions.ingredient',
+            ]);
+
+            return response()->json([
+                'order' => $order,
+                'message' => "Tanda {$order->order_code} iniciada: materia prima descontada por FEFO a Inventario en Proceso (WIP).",
+            ], 201);
+        });
     }
 
     public function showProductionOrder($id)
     {
-        $order = ProductionOrder::with(['recipe.ingredients', 'supervisor', 'outputBatch.ingredient'])
-            ->findOrFail($id);
+        $order = ProductionOrder::with([
+            'recipe.ingredients',
+            'supervisor',
+            'outputBatch.ingredient',
+            'lotConsumptions.rawBatch',
+            'lotConsumptions.ingredient',
+        ])->findOrFail($id);
 
         return response()->json(['order' => $order]);
     }
@@ -357,89 +584,179 @@ class MicroCostController extends Controller
 
         $request->validate([
             'actual_quantity' => 'required|numeric|min:0.01',
-            'consumed_items' => 'required|array|min:1',
-            'consumed_items.*.ingredient_id' => 'required|exists:ingredients,id',
-            'consumed_items.*.actual_quantity' => 'required|numeric|min:0',
+            'physical_waste_kg' => 'required|numeric|min:0',
             'notes' => 'nullable|string|max:1000',
         ]);
 
         return DB::transaction(function () use ($request, $id) {
-            $order = ProductionOrder::with('recipe')
+            $order = ProductionOrder::with(['recipe', 'lotConsumptions.ingredient', 'lotConsumptions.rawBatch'])
                 ->where('id', $id)
                 ->where('status', 'in_progress')
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            $inputTotalKg = 0.0;
             $totalRealCost = 0.0;
             $processedConsumedItems = [];
 
-            foreach ($request->consumed_items as $item) {
-                $ingId = $item['ingredient_id'];
-                $actualQty = (float) $item['actual_quantity'];
-                $ingredient = Ingredient::lockForUpdate()->findOrFail($ingId);
-                $unitCost = (float) $ingredient->cost_per_unit;
-                $itemSubtotal = round($actualQty * $unitCost, 2);
-                $totalRealCost += $itemSubtotal;
+            if ($order->lotConsumptions->isNotEmpty()) {
+                foreach ($order->lotConsumptions as $c) {
+                    $qtyUsed = (float) $c->quantity_used;
+                    $unitCost = (float) $c->unit_cost;
+                    $subtotal = round($qtyUsed * $unitCost, 2);
+                    $totalRealCost += $subtotal;
 
-                $remainingToDeduct = $actualQty;
-                $batches = Batch::where('ingredient_id', $ingId)
-                    ->where('is_quarantined', false)
-                    ->where('quantity', '>', 0)
-                    ->orderBy('expiration_date', 'asc')
-                    ->lockForUpdate()
-                    ->get();
+                    $massKg = UnitConversionService::toMassKg($qtyUsed, $c->ingredient?->unit ?? 'kg');
+                    if ($massKg !== null) {
+                        $inputTotalKg += $massKg;
+                    }
 
-                foreach ($batches as $batch) {
-                    if ($remainingToDeduct <= 0) break;
-                    $deduct = min((float) $batch->quantity, $remainingToDeduct);
-                    $batch->quantity = (float) $batch->quantity - $deduct;
-                    $batch->save();
-                    $remainingToDeduct -= $deduct;
+                    $processedConsumedItems[] = [
+                        'ingredient_id' => $c->ingredient_id,
+                        'raw_batch_id' => $c->raw_batch_id,
+                        'batch_code' => $c->rawBatch?->batch_code,
+                        'name' => $c->ingredient?->name ?? 'Insumo',
+                        'unit' => $c->ingredient?->unit ?? 'kg',
+                        'actual_quantity' => $qtyUsed,
+                        'unit_cost' => $unitCost,
+                        'real_subtotal' => $subtotal,
+                    ];
                 }
+            } else {
+                // Respaldo seguro para tandas emitidas antes de Fase 2A
+                foreach (($order->bom_snapshot ?? []) as $snap) {
+                    $qty = (float) ($snap['theoretical_quantity'] ?? 0);
+                    $unitCost = (float) ($snap['unit_cost'] ?? 0);
+                    $subtotal = round($qty * $unitCost, 2);
+                    $totalRealCost += $subtotal;
 
-                $processedConsumedItems[] = [
-                    'ingredient_id' => $ingId,
-                    'name' => $ingredient->name,
-                    'unit' => $item['unit'] ?? $ingredient->unit,
-                    'theoretical_quantity' => (float) ($item['theoretical_quantity'] ?? 0),
-                    'actual_quantity' => $actualQty,
-                    'unit_cost' => $unitCost,
-                    'real_subtotal' => $itemSubtotal,
-                ];
+                    $massKg = UnitConversionService::toMassKg($qty, $snap['unit'] ?? 'kg');
+                    if ($massKg !== null) {
+                        $inputTotalKg += $massKg;
+                    }
+
+                    $processedConsumedItems[] = [
+                        'ingredient_id' => $snap['ingredient_id'] ?? null,
+                        'name' => $snap['name'] ?? 'Insumo',
+                        'unit' => $snap['unit'] ?? 'kg',
+                        'actual_quantity' => $qty,
+                        'unit_cost' => $unitCost,
+                        'real_subtotal' => $subtotal,
+                    ];
+                }
             }
 
-            $actualYieldKg = (float) $request->actual_quantity;
+            if ($inputTotalKg <= 0) {
+                $inputTotalKg = (float) $order->target_quantity;
+            }
+            $inputTotalKg = round($inputTotalKg, 4);
+
+            $actualYieldKg = round((float) $request->actual_quantity, 4);
+            $physicalWasteKg = round((float) $request->physical_waste_kg, 4);
+            $maxAllowedKg = round($inputTotalKg * 1.15, 4);
+
+            if (($actualYieldKg + $physicalWasteKg) > $maxAllowedKg) {
+                return response()->json([
+                    'error' => 'MASS_BALANCE_EXCEEDED',
+                    'message' => "Error en Balance de Masas: Producto Terminado ({$actualYieldKg} kg) + Merma Física ({$physicalWasteKg} kg) supera el máximo permitido del 115% ({$maxAllowedKg} kg) respecto a la entrada WIP ({$inputTotalKg} kg).",
+                ], 422);
+            }
+
+            $invisibleWasteKg = max(0.0, round($inputTotalKg - $actualYieldKg - $physicalWasteKg, 4));
+            $totalRealCost = round($totalRealCost, 2);
             $realUnitCost = $actualYieldKg > 0 ? round($totalRealCost / $actualYieldKg, 2) : 0.0;
 
+            $ptItem = $order->recipe?->output_ingredient_id
+                ? Ingredient::find($order->recipe->output_ingredient_id)
+                : null;
+
             $ptName = 'PT - ' . $order->recipe->name;
-            $ptItem = Ingredient::firstOrCreate(
-                ['name' => $ptName],
-                [
+            if (! $ptItem) {
+                $ptItem = Ingredient::where('name', $ptName)->first();
+            }
+
+            if (! $ptItem) {
+                $nextNum = (int) Ingredient::withTrashed()->max('id') + 1;
+                do {
+                    $sku = 'SKU-PT-' . str_pad((string) $nextNum, 3, '0', STR_PAD_LEFT);
+                    $nextNum++;
+                } while (Ingredient::withTrashed()->where('sku', $sku)->exists());
+
+                $ptItem = Ingredient::create([
+                    'sku' => $sku,
+                    'name' => $ptName,
+                    'item_type' => 'finished_good',
                     'unit' => $order->target_unit ?: 'kg',
+                    'measurement_mode' => 'weight',
                     'cost_per_unit' => $realUnitCost,
                     'min_stock' => 50,
-                ]
-            );
-            $ptItem->cost_per_unit = $realUnitCost;
-            $ptItem->save();
+                ]);
+            }
 
+            if ($order->recipe && ! $order->recipe->output_ingredient_id) {
+                $order->recipe->output_ingredient_id = $ptItem->id;
+                $order->recipe->save();
+            }
+
+            $shelfLifeDays = (int) ($order->recipe?->shelf_life_days ?: 15);
             $batchPrefix = 'BCH-PT-' . strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $order->recipe->name), 0, 3));
-            $outputBatchCode = $batchPrefix . '-' . now()->format('YmdHis');
+            $baseBatchCode = $batchPrefix . '-' . now()->format('YmdHis');
+            $outputBatchCode = $baseBatchCode;
+            $seq = 1;
+            while (Batch::where('batch_code', $outputBatchCode)->exists()) {
+                $outputBatchCode = $baseBatchCode . '-' . $seq;
+                $seq++;
+            }
 
+            do {
+                $qrHash = 'QR-' . strtoupper(Str::random(10));
+            } while (Batch::where('qr_code_hash', $qrHash)->exists());
+
+            $ptExpirationDate = now()->addDays($shelfLifeDays);
             $outputBatch = Batch::create([
                 'ingredient_id' => $ptItem->id,
                 'batch_code' => $outputBatchCode,
                 'supplier_name' => 'Planta de Producción Interna (Orden ' . $order->order_code . ')',
+                'qr_code_hash' => $qrHash,
                 'storage_zone' => 'Refrigerado',
                 'quantity' => $actualYieldKg,
                 'initial_quantity' => $actualYieldKg,
-                'expiration_date' => now()->addDays(15),
-                'status' => 'optimal',
+                'expiration_date' => $ptExpirationDate->toDateString(),
+                'status' => Batch::fefoStatusFor($ptExpirationDate),
                 'received_at' => now(),
+                'unit_cost' => $realUnitCost,
             ]);
 
+            InventoryMovementService::record(
+                $outputBatch,
+                'in_pt',
+                $actualYieldKg,
+                'ProductionOrder',
+                $order->id,
+                "Alta Producto Terminado - Orden {$order->order_code}"
+            );
+
+            if ($physicalWasteKg > 0) {
+                $avgInputKgCost = $inputTotalKg > 0 ? round($totalRealCost / $inputTotalKg, 2) : $realUnitCost;
+                InventoryMovement::create([
+                    'batch_id' => $outputBatch->id,
+                    'ingredient_id' => $ptItem->id,
+                    'type' => 'waste',
+                    'quantity' => $physicalWasteKg,
+                    'unit_cost' => $avgInputKgCost,
+                    'total_cost' => round($physicalWasteKg * $avgInputKgCost, 2),
+                    'reference_type' => 'ProductionOrder',
+                    'reference_id' => $order->id,
+                    'user_id' => Auth::id(),
+                    'notes' => "Merma física en proceso ({$order->order_code}) · Merma invisible calculada: {$invisibleWasteKg} kg",
+                    'occurred_at' => now(),
+                ]);
+            }
+
             $order->actual_quantity = $actualYieldKg;
-            $order->real_cost = round($totalRealCost, 2);
+            $order->physical_waste_kg = $physicalWasteKg;
+            $order->invisible_waste_kg = $invisibleWasteKg;
+            $order->real_cost = $totalRealCost;
             $order->real_unit_cost = $realUnitCost;
             $order->status = 'completed';
             $order->output_batch_id = $outputBatch->id;
@@ -450,11 +767,34 @@ class MicroCostController extends Controller
             }
             $order->save();
 
-            $order->load(['recipe.ingredients', 'supervisor', 'outputBatch.ingredient']);
+            $order->load([
+                'recipe.ingredients',
+                'supervisor',
+                'outputBatch.ingredient',
+                'lotConsumptions.rawBatch',
+                'lotConsumptions.ingredient',
+            ]);
+
+            AuditLogService::log('production.closed', 'ProductionOrder', $order->id, ['status' => 'in_progress'], [
+                'order_code' => $order->order_code,
+                'actual_quantity' => $actualYieldKg,
+                'physical_waste_kg' => $physicalWasteKg,
+                'invisible_waste_kg' => $invisibleWasteKg,
+                'real_cost' => $totalRealCost,
+                'output_batch_id' => $outputBatch->id,
+            ]);
 
             return response()->json([
                 'order' => $order,
-                'message' => "Tanda {$order->order_code} cerrada con éxito. Se ingresaron {$actualYieldKg} kg de {$ptName} al inventario con costo unitario de {$realUnitCost} COP.",
+                'mass_balance' => [
+                    'input_total_kg' => $inputTotalKg,
+                    'actual_quantity' => $actualYieldKg,
+                    'physical_waste_kg' => $physicalWasteKg,
+                    'invisible_waste_kg' => $invisibleWasteKg,
+                    'real_cost' => $totalRealCost,
+                    'real_unit_cost' => $realUnitCost,
+                ],
+                'message' => "Tanda {$order->order_code} cerrada por Balance de Masas. Alta PT: {$actualYieldKg} kg ({$outputBatchCode}) a " . number_format($realUnitCost, 0, ',', '.') . " COP/kg · Merma invisible: {$invisibleWasteKg} kg.",
             ]);
         });
     }
@@ -507,6 +847,17 @@ class MicroCostController extends Controller
                 $itemCost = round($qty * $unitCost, 2);
                 $totalCostWrittenOff += $itemCost;
 
+                $record = FloorWaste::create([
+                    'user_id' => Auth::id(),
+                    'ingredient_id' => $ingId,
+                    'quantity' => $qty,
+                    'unit' => $w['unit'] ?? $ingredient->unit,
+                    'unit_cost' => $unitCost,
+                    'total_cost' => $itemCost,
+                    'reason' => $w['reason'],
+                    'notes' => $w['notes'] ?? null,
+                ]);
+
                 $remaining = $qty;
                 $batches = Batch::where('ingredient_id', $ingId)
                     ->where('is_quarantined', false)
@@ -521,18 +872,9 @@ class MicroCostController extends Controller
                     $b->quantity = (float) $b->quantity - $deduct;
                     $b->save();
                     $remaining -= $deduct;
-                }
 
-                $record = FloorWaste::create([
-                    'user_id' => Auth::id(),
-                    'ingredient_id' => $ingId,
-                    'quantity' => $qty,
-                    'unit' => $w['unit'] ?? $ingredient->unit,
-                    'unit_cost' => $unitCost,
-                    'total_cost' => $itemCost,
-                    'reason' => $w['reason'],
-                    'notes' => $w['notes'] ?? null,
-                ]);
+                    InventoryMovementService::record($b, 'waste', $deduct, 'FloorWaste', $record->id, $w['reason']);
+                }
 
                 $createdWastes[] = $record;
             }

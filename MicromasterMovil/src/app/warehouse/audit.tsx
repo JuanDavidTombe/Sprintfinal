@@ -10,21 +10,24 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CustomNumpad } from '@/components/CustomNumpad';
-import { radius, spacing } from '@/constants/theme';
+import { ExecutiveGradient } from '@/components/ExecutiveGradient';
+import { colors, executiveShadow, radius, softShadow, spacing } from '@/constants/theme';
 import {
   warehouseService,
   type AuditBatch,
   type AuditNature,
   type AuditPlan,
-  type AuditProductGroup,
+  type AuditReason,
   type AuditZone,
   type UnlistedItem,
 } from '@/services/warehouse.service';
+import { getApiErrorMessage } from '@/utils/errors';
 
 export default function WarehouseAuditScreen() {
   const insets = useSafeAreaInsets();
@@ -34,13 +37,16 @@ export default function WarehouseAuditScreen() {
     params.nature === 'PRODUCTO_TERMINADO' ? 'PRODUCTO_TERMINADO' : 'INSUMO';
 
   const [zones, setZones] = useState<AuditZone[]>([]);
-  const [selectedZoneId, setSelectedZoneId] = useState<string>('cava-carnes');
+  const [selectedZoneId, setSelectedZoneId] = useState<string>('');
   const [auditPlan, setAuditPlan] = useState<AuditPlan | null>(null);
+  const [unlistedItems, setUnlistedItems] = useState<UnlistedItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [expandedProductIds, setExpandedProductIds] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [expandedProductIds, setExpandedProductIds] = useState<Record<number, boolean>>({});
 
   const [weighTarget, setWeighTarget] = useState<{
-    productId: string;
+    productId: number;
     productName: string;
     unit: string;
     tareApplicable: boolean;
@@ -53,7 +59,7 @@ export default function WarehouseAuditScreen() {
   const [showWeighModal, setShowWeighModal] = useState(false);
 
   const [countTarget, setCountTarget] = useState<{
-    productId: string;
+    productId: number;
     productName: string;
     unit: string;
     batch: AuditBatch;
@@ -62,68 +68,114 @@ export default function WarehouseAuditScreen() {
   const [showCountModal, setShowCountModal] = useState(false);
 
   const [pendingDiscrepancy, setPendingDiscrepancy] = useState<{
-    productId: string;
+    productId: number;
     productName: string;
-    batchId: string;
+    batchId: number;
     batchCode: string;
     unit: string;
     expectedQty: number;
     physicalQty: number;
     difference: number;
+    isWeightMode: boolean;
   } | null>(null);
   const [showJustificationModal, setShowJustificationModal] = useState(false);
 
   const [showUnlistedModal, setShowUnlistedModal] = useState(false);
-  const [unlistedName, setUnlistedName] = useState('');
+  const [unlistedIngredientId, setUnlistedIngredientId] = useState<number | null>(null);
   const [unlistedBatch, setUnlistedBatch] = useState('');
+  const [unlistedExpiration, setUnlistedExpiration] = useState('');
   const [unlistedQty, setUnlistedQty] = useState('');
   const [unlistedUnit, setUnlistedUnit] = useState('kg');
   const [unlistedActiveField, setUnlistedActiveField] = useState<'qty' | null>(null);
 
-  const handleSelectZone = useCallback((zoneId: string) => {
-    setSelectedZoneId(zoneId);
+  const applyPlanExpansion = useCallback((plan: AuditPlan) => {
+    setAuditPlan(plan);
+    const initialExpanded: Record<number, boolean> = {};
+    plan.products.forEach((p, idx) => {
+      initialExpanded[p.id] = idx === 0;
+    });
+    setExpandedProductIds(initialExpanded);
+    if (plan.products.length > 0) {
+      setUnlistedIngredientId(plan.products[0].id);
+      setUnlistedUnit(plan.products[0].unit);
+    }
+  }, []);
+
+  const loadInitialData = useCallback(async () => {
+    setError(null);
     setLoading(true);
-    warehouseService
-      .getAuditPlan(zoneId, activeNature)
-      .then((res) => {
-        setAuditPlan(res);
-        if (res.products.length > 0) {
-          const initialExpanded: Record<string, boolean> = {};
-          res.products.forEach((p, idx) => {
-            initialExpanded[p.id] = idx === 0;
-          });
-          setExpandedProductIds(initialExpanded);
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
-  }, [activeNature]);
+    try {
+      const z = await warehouseService.getAuditZones(activeNature);
+      setZones(z);
+      if (z.length > 0) {
+        const defaultZoneId = z[0].id;
+        setSelectedZoneId(defaultZoneId);
+        const plan = await warehouseService.getAuditPlan(defaultZoneId, activeNature);
+        applyPlanExpansion(plan);
+      } else {
+        setSelectedZoneId('');
+        setAuditPlan({
+          zone_id: '',
+          zone_name: 'Sin zonas activas',
+          nature: activeNature,
+          status: 'EMPTY',
+          products: [],
+        });
+      }
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [activeNature, applyPlanExpansion]);
+
+  const handleSelectZone = useCallback(
+    async (zoneId: string) => {
+      setSelectedZoneId(zoneId);
+      setLoading(true);
+      setError(null);
+      try {
+        const plan = await warehouseService.getAuditPlan(zoneId, activeNature);
+        applyPlanExpansion(plan);
+      } catch (err) {
+        setError(getApiErrorMessage(err));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [activeNature, applyPlanExpansion],
+  );
 
   useEffect(() => {
     let active = true;
     warehouseService
       .getAuditZones(activeNature)
       .then((z) => {
-        if (!active) return;
+        if (!active) return null;
+        setError(null);
         setZones(z);
         if (z.length > 0) {
           const defaultZoneId = z[0].id;
           setSelectedZoneId(defaultZoneId);
           return warehouseService.getAuditPlan(defaultZoneId, activeNature);
         }
+        setSelectedZoneId('');
+        setAuditPlan({
+          zone_id: '',
+          zone_name: 'Sin zonas activas',
+          nature: activeNature,
+          status: 'EMPTY',
+          products: [],
+        });
+        return null;
       })
       .then((plan) => {
         if (!active || !plan) return;
-        setAuditPlan(plan);
-        if (plan.products.length > 0) {
-          const initialExpanded: Record<string, boolean> = {};
-          plan.products.forEach((p, idx) => {
-            initialExpanded[p.id] = idx === 0;
-          });
-          setExpandedProductIds(initialExpanded);
-        }
+        applyPlanExpansion(plan);
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        if (active) setError(getApiErrorMessage(err));
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -131,11 +183,11 @@ export default function WarehouseAuditScreen() {
     return () => {
       active = false;
     };
-  }, [activeNature]);
+  }, [activeNature, applyPlanExpansion]);
 
-  const toggleExpand = (productId: string) => {
+  const toggleExpand = (productId: number) => {
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {
     }
     setExpandedProductIds((prev) => ({
@@ -144,52 +196,55 @@ export default function WarehouseAuditScreen() {
     }));
   };
 
-  const handleConfirmBatch = async (product: AuditProductGroup, batch: AuditBatch) => {
+  const handleConfirmBatch = async (productId: number, batch: AuditBatch) => {
     try {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
     }
 
-    await warehouseService.confirmBatch(selectedZoneId, product.id, batch.id);
-
-    setAuditPlan((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        products: prev.products.map((p) => {
-          if (p.id !== product.id) return p;
-          return {
-            ...p,
-            batches: p.batches.map((b) => {
-              if (b.id !== batch.id) return b;
-              return {
-                ...b,
-                status: 'CONFIRMED',
-                physical_quantity: b.expected_quantity,
-                discrepancy_reason: null,
-              };
-            }),
-          };
-        }),
-      };
-    });
+    try {
+      await warehouseService.confirmBatch(batch.id);
+      setAuditPlan((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          products: prev.products.map((p) => {
+            if (p.id !== productId) return p;
+            return {
+              ...p,
+              batches: p.batches.map((b) => {
+                if (b.id !== batch.id) return b;
+                return {
+                  ...b,
+                  status: 'CONFIRMED',
+                  physical_quantity: b.expected_quantity,
+                  discrepancy_reason: null,
+                };
+              }),
+            };
+          }),
+        };
+      });
+    } catch (err) {
+      Alert.alert('Error al Confirmar Lote', getApiErrorMessage(err));
+    }
   };
 
-  const handleOpenWeighModal = (product: AuditProductGroup, batch: AuditBatch) => {
+  const handleOpenWeighModal = (productId: number, productName: string, unit: string, batch: AuditBatch) => {
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {
     }
     setWeighTarget({
-      productId: product.id,
-      productName: product.name,
-      unit: product.unit,
-      tareApplicable: product.tare_applicable ?? true,
-      defaultTarePerCrate: product.default_tare_per_crate ?? 1.8,
+      productId,
+      productName,
+      unit,
+      tareApplicable: isScaleMode,
+      defaultTarePerCrate: 1.8,
       batch,
     });
-    setGrossInput(String(batch.gross_weight || batch.expected_quantity));
-    setCratesInput(String(batch.tare_crates || 0));
+    setGrossInput(String(batch.physical_quantity || batch.expected_quantity));
+    setCratesInput('0');
     setWeighActiveField('gross');
     setShowWeighModal(true);
   };
@@ -205,15 +260,8 @@ export default function WarehouseAuditScreen() {
     const calculatedNet = Math.max(0, Math.round((gross - totalTare) * 10) / 10);
     const expected = weighTarget.batch.expected_quantity;
 
-    if (calculatedNet === expected) {
-      handleConfirmBatch(
-        {
-          id: weighTarget.productId,
-          name: weighTarget.productName,
-          unit: weighTarget.unit,
-        } as AuditProductGroup,
-        weighTarget.batch
-      );
+    if (Math.abs(calculatedNet - expected) < 0.0001) {
+      void handleConfirmBatch(weighTarget.productId, weighTarget.batch);
       setWeighTarget(null);
       return;
     }
@@ -226,24 +274,25 @@ export default function WarehouseAuditScreen() {
       unit: weighTarget.unit,
       expectedQty: expected,
       physicalQty: calculatedNet,
-      difference: Math.round((calculatedNet - expected) * 10) / 10,
+      difference: Math.round((calculatedNet - expected) * 100) / 100,
+      isWeightMode: true,
     });
     setShowJustificationModal(true);
     try {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     } catch {
     }
   };
 
-  const handleOpenCountModal = (product: AuditProductGroup, batch: AuditBatch) => {
+  const handleOpenCountModal = (productId: number, productName: string, unit: string, batch: AuditBatch) => {
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {
     }
     setCountTarget({
-      productId: product.id,
-      productName: product.name,
-      unit: product.unit,
+      productId,
+      productName,
+      unit,
       batch,
     });
     setCountInput(String(batch.physical_quantity || batch.expected_quantity));
@@ -254,18 +303,11 @@ export default function WarehouseAuditScreen() {
     if (!countTarget) return;
     setShowCountModal(false);
 
-    const physical = parseInt(val, 10) || 0;
+    const physical = parseFloat(val) || 0;
     const expected = countTarget.batch.expected_quantity;
 
-    if (physical === expected) {
-      handleConfirmBatch(
-        {
-          id: countTarget.productId,
-          name: countTarget.productName,
-          unit: countTarget.unit,
-        } as AuditProductGroup,
-        countTarget.batch
-      );
+    if (Math.abs(physical - expected) < 0.0001) {
+      void handleConfirmBatch(countTarget.productId, countTarget.batch);
       setCountTarget(null);
       return;
     }
@@ -278,111 +320,152 @@ export default function WarehouseAuditScreen() {
       unit: countTarget.unit,
       expectedQty: expected,
       physicalQty: physical,
-      difference: physical - expected,
+      difference: Math.round((physical - expected) * 100) / 100,
+      isWeightMode: false,
     });
     setShowJustificationModal(true);
     try {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     } catch {
     }
   };
 
-  const handleSaveDiscrepancyReason = async (reason: 'FALTANTE' | 'AVERIA' | 'VENCIDO') => {
+  const handleSaveDiscrepancyReason = async (reason: AuditReason) => {
     if (!pendingDiscrepancy) return;
-    const { productId, batchId, physicalQty } = pendingDiscrepancy;
+    const { productId, batchId, physicalQty, isWeightMode } = pendingDiscrepancy;
 
     setShowJustificationModal(false);
+    setSubmitting(true);
 
     try {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    } catch {
+      const res = await warehouseService.adjustBatch({
+        batchId,
+        physicalQuantity: physicalQty,
+        reason,
+        notes: `Auditoría móvil (${isWeightMode ? 'Modo Báscula' : 'Modo Conteo'}) en zona ${selectedZoneId || 'General'}`,
+      });
+
+      try {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch {
+      }
+
+      setAuditPlan((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          products: prev.products.map((p) => {
+            if (p.id !== productId) return p;
+            return {
+              ...p,
+              batches: p.batches.map((b) => {
+                if (b.id !== batchId) return b;
+                return {
+                  ...b,
+                  status: 'DISCREPANCY',
+                  physical_quantity: physicalQty,
+                  discrepancy_reason: reason,
+                };
+              }),
+            };
+          }),
+        };
+      });
+
+      if (res.approval_created) {
+        Alert.alert(
+          '⚠️ Solicitud de Aprobación Creada',
+          res.message || 'El descuadre supera $50.000 COP y fue enviado al Administrador.',
+        );
+      } else {
+        Alert.alert('Ajuste Registrado', res.message);
+      }
+    } catch (err) {
+      Alert.alert('Error al Ajustar Lote', getApiErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+      setPendingDiscrepancy(null);
+      setWeighTarget(null);
+      setCountTarget(null);
     }
-
-    await warehouseService.adjustBatch({
-      zoneId: selectedZoneId,
-      productId,
-      batchId,
-      physicalQuantity: physicalQty,
-      reason,
-      notes: `Auditoría en modo ${activeNature === 'INSUMO' ? 'Báscula' : 'Conteo'}`,
-    });
-
-    setAuditPlan((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        products: prev.products.map((p) => {
-          if (p.id !== productId) return p;
-          return {
-            ...p,
-            batches: p.batches.map((b) => {
-              if (b.id !== batchId) return b;
-              return {
-                ...b,
-                status: 'DISCREPANCY',
-                physical_quantity: physicalQty,
-                discrepancy_reason: reason,
-              };
-            }),
-          };
-        }),
-      };
-    });
-
-    setPendingDiscrepancy(null);
-    setWeighTarget(null);
-    setCountTarget(null);
   };
 
   const handleSaveUnlisted = async () => {
     const qty = parseFloat(unlistedQty);
-    if (!unlistedName.trim() || !unlistedBatch.trim() || isNaN(qty) || qty <= 0) {
-      Alert.alert('Atención', 'Ingresa el nombre, lote y cantidad física encontrada.');
+    if (!unlistedIngredientId || !unlistedBatch.trim() || isNaN(qty) || qty <= 0) {
+      Alert.alert('Atención', 'Selecciona el producto, digita el código de lote y la cantidad física (> 0).');
       return;
     }
 
-    const res = await warehouseService.registerUnlisted({
-      zoneId: selectedZoneId,
-      productName: unlistedName.trim(),
-      batchCode: unlistedBatch.trim(),
-      physicalQuantity: qty,
-      unit: unlistedUnit,
-      locationHint: `Sobrante en ${auditPlan?.zone_name ?? ''}`,
-    });
+    const selectedProduct = auditPlan?.products.find((p) => p.id === unlistedIngredientId);
+    setSubmitting(true);
 
-    setAuditPlan((prev) => {
-      if (!prev) return prev;
-      return {
+    try {
+      const res = await warehouseService.registerUnlisted({
+        ingredientId: unlistedIngredientId,
+        batchCode: unlistedBatch.trim(),
+        physicalQuantity: qty,
+        storageZone: selectedZoneId || undefined,
+        expirationDate: unlistedExpiration.trim() || undefined,
+      });
+
+      setUnlistedItems((prev) => [
         ...prev,
-        unlisted_items: [...prev.unlisted_items, res.item],
-      };
-    });
+        {
+          id: res.batch?.id ?? `unlisted-${Date.now()}`,
+          product_name: selectedProduct?.name ?? res.batch?.ingredient?.name ?? 'Producto',
+          batch_code: unlistedBatch.trim(),
+          physical_quantity: qty,
+          unit: selectedProduct?.unit ?? unlistedUnit,
+          found_at: new Date().toISOString(),
+        },
+      ]);
 
-    setShowUnlistedModal(false);
-    setUnlistedName('');
-    setUnlistedBatch('');
-    setUnlistedQty('');
+      setShowUnlistedModal(false);
+      setUnlistedBatch('');
+      setUnlistedExpiration('');
+      setUnlistedQty('');
 
-    Alert.alert('Sobrante Registrado', res.message);
+      Alert.alert('Sobrante Registrado en MySQL', res.message);
+      if (selectedZoneId) {
+        void handleSelectZone(selectedZoneId);
+      }
+    } catch (err) {
+      Alert.alert('Error al Registrar Sobrante', getApiErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleFinalizeZone = () => {
+    if (!selectedZoneId) {
+      router.back();
+      return;
+    }
+
     Alert.alert(
       'Finalizar Auditoría de Zona',
-      `¿Deseas consolidar el inventario de ${auditPlan?.zone_name}? Las diferencias serán enviadas al supervisor para aprobación contable.`,
+      `¿Deseas consolidar el inventario de ${auditPlan?.zone_name}? Las diferencias mayores a $50.000 COP quedaron enviadas para aprobación del Administrador.`,
       [
         { text: 'Seguir auditando', style: 'cancel' },
         {
           text: 'Finalizar y Consolidar',
           style: 'destructive',
           onPress: async () => {
-            const res = await warehouseService.finalizeZone(selectedZoneId);
-            Alert.alert('Zona Finalizada', res.message, [
-              { text: 'Volver al Hub', onPress: () => router.back() },
-            ]);
+            setSubmitting(true);
+            try {
+              const res = await warehouseService.finalizeZone(selectedZoneId);
+              Alert.alert('Zona Finalizada', res.message, [
+                { text: 'Volver al Hub', onPress: () => router.back() },
+              ]);
+            } catch (err) {
+              Alert.alert('Error al Finalizar Zona', getApiErrorMessage(err));
+            } finally {
+              setSubmitting(false);
+            }
           },
         },
-      ]
+      ],
     );
   };
 
@@ -398,7 +481,7 @@ export default function WarehouseAuditScreen() {
   if (loading) {
     return (
       <View style={[styles.center, { paddingTop: insets.top }]}>
-        <ActivityIndicator color={isScaleMode ? '#10B981' : '#38BDF8'} size="large" />
+        <ActivityIndicator color={isScaleMode ? colors.success : colors.primary} size="large" />
         <Text style={styles.loadingText}>
           {isScaleMode ? 'Cargando Libreta de Báscula (Insumos)...' : 'Cargando Checklist de Almacén (PT)...'}
         </Text>
@@ -410,7 +493,7 @@ export default function WarehouseAuditScreen() {
     <View style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.header}>
         <Pressable onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons color="#FFFFFF" name="arrow-back" size={24} />
+          <Ionicons color={colors.executiveDeep} name="arrow-back" size={22} />
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>
@@ -484,14 +567,31 @@ export default function WarehouseAuditScreen() {
               styles.progressBarFill,
               {
                 width: `${progressPercent}%`,
-                backgroundColor: isScaleMode ? '#10B981' : '#38BDF8',
+                backgroundColor: isScaleMode ? colors.success : colors.primary,
               },
             ]}
-          />
+          >
+            <ExecutiveGradient variant={isScaleMode ? 'success' : 'progress'} />
+          </View>
         </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        {error ? (
+          <View style={styles.diffAlertBox}>
+            <Text style={styles.diffAlertNumber}>Sin conexión con el servidor</Text>
+            <Text style={styles.diffAlertText}>{error}</Text>
+            <Pressable
+              onPress={() => {
+                void loadInitialData();
+              }}
+              style={[styles.confirmBatchBtn, { height: 40, marginTop: 8 }]}
+            >
+              <Text style={styles.confirmBatchBtnText}>Reintentar</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <View
           style={[
             styles.modeNoticeBanner,
@@ -499,12 +599,12 @@ export default function WarehouseAuditScreen() {
           ]}
         >
           <Ionicons
-            color={isScaleMode ? '#34D399' : '#38BDF8'}
+            color={isScaleMode ? '#047857' : colors.primary}
             name={isScaleMode ? 'scale' : 'cube'}
             size={22}
           />
           <View style={{ flex: 1 }}>
-            <Text style={[styles.modeNoticeTitle, { color: isScaleMode ? '#A7F3D0' : '#BAE6FD' }]}>
+            <Text style={[styles.modeNoticeTitle, { color: isScaleMode ? '#047857' : colors.primary }]}>
               {isScaleMode
                 ? 'INTERFAZ DE INSUMOS: MODO BÁSCULA ACTIVO'
                 : 'INTERFAZ DE PRODUCTO TERMINADO: MODO CONTEO ACTIVO'}
@@ -517,6 +617,18 @@ export default function WarehouseAuditScreen() {
           </View>
         </View>
 
+        {auditPlan && auditPlan.products.length === 0 && !error ? (
+          <View style={styles.productMasterCard}>
+            <View style={{ padding: spacing.lg, alignItems: 'center', gap: 6 }}>
+              <Ionicons color={colors.success} name="checkmark-done-circle-outline" size={38} />
+              <Text style={styles.productName}>Sin lotes activos en esta categoría</Text>
+              <Text style={styles.modeNoticeDesc}>
+                No hay lotes con stock disponible para auditar en MySQL en esta zona.
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
         {auditPlan?.products.map((product) => {
           const isExpanded = !!expandedProductIds[product.id];
           const totalExpected = product.batches.reduce((sum, b) => sum + b.expected_quantity, 0);
@@ -525,7 +637,12 @@ export default function WarehouseAuditScreen() {
             0
           );
           const hasDiscrepancy = product.batches.some((b) => b.status === 'DISCREPANCY');
-          const allConfirmed = product.batches.every((b) => b.status === 'CONFIRMED');
+          const allConfirmed =
+            product.batches.length > 0 && product.batches.every((b) => b.status === 'CONFIRMED');
+          const productZoneLabel =
+            product.batches[0]?.storage_zone || auditPlan.zone_name || 'Bodega';
+          const modeLower = String(product.measurement_mode ?? '').trim().toLowerCase();
+          const isProductWeight = modeLower ? modeLower === 'weight' : isScaleMode;
 
           return (
             <View key={product.id} style={styles.productMasterCard}>
@@ -534,16 +651,16 @@ export default function WarehouseAuditScreen() {
                   <View style={styles.productTitleRow}>
                     <Text style={styles.productName}>{product.name}</Text>
                     <View style={styles.skuBadge}>
-                      <Text style={styles.skuBadgeText}>{product.sku}</Text>
+                      <Text style={styles.skuBadgeText}>{product.sku || '—'}</Text>
                     </View>
                   </View>
 
-                  <Text style={styles.locationLabel}>{product.location_label}</Text>
+                  <Text style={styles.locationLabel}>{productZoneLabel}</Text>
 
                   <View style={styles.masterStockRow}>
                     <Text style={styles.masterExpectedText}>
                       Sistema:{' '}
-                      <Text style={{ color: '#F8FAFC', fontWeight: '800' }}>
+                      <Text style={{ color: colors.text, fontWeight: '800' }}>
                         {totalExpected} {product.unit}
                       </Text>
                     </Text>
@@ -565,7 +682,7 @@ export default function WarehouseAuditScreen() {
 
                 <View style={styles.expandChevronBox}>
                   <Ionicons
-                    color="#94A3B8"
+                    color={colors.textMuted}
                     name={isExpanded ? 'chevron-up' : 'chevron-down'}
                     size={24}
                   />
@@ -575,15 +692,13 @@ export default function WarehouseAuditScreen() {
               {isExpanded && (
                 <View style={styles.batchesDetailContainer}>
                   <Text style={styles.batchesDetailTitle}>
-                    {isScaleMode
-                      ? `LOTES CÁRNICOS / INSUMOS A PESAR (${product.batches.length})`
-                      : `LOTES CERRADOS A CONTAR (${product.batches.length})`}
+                    LOTES ACTIVOS EN ZONA ({product.batches.length})
                   </Text>
 
                   {product.batches.map((batch) => {
                     const isConfirmed = batch.status === 'CONFIRMED';
                     const isDiscrepant = batch.status === 'DISCREPANCY';
-                    const diff = Math.round((batch.physical_quantity - batch.expected_quantity) * 10) / 10;
+                    const diff = Math.round((batch.physical_quantity - batch.expected_quantity) * 100) / 100;
 
                     return (
                       <View
@@ -598,14 +713,14 @@ export default function WarehouseAuditScreen() {
                           <View style={styles.batchCodeRow}>
                             <Text style={styles.batchCodeText}>{batch.batch_code}</Text>
                             <Text style={styles.batchExpiryText}>
-                              Vence: {batch.expiration_date}
+                              Vence: {batch.expiration_date ?? 'N/A'}
                             </Text>
                           </View>
 
                           <View style={styles.quantitiesRow}>
                             <Text style={styles.batchExpectedQty}>
                               Esperado:{' '}
-                              <Text style={{ color: '#F8FAFC', fontWeight: '800' }}>
+                              <Text style={{ color: colors.text, fontWeight: '800' }}>
                                 {batch.expected_quantity} {product.unit}
                               </Text>
                             </Text>
@@ -628,15 +743,15 @@ export default function WarehouseAuditScreen() {
 
                         <View style={styles.batchActionsRow}>
                           <Pressable
-                            onPress={() => handleConfirmBatch(product, batch)}
+                            onPress={() => void handleConfirmBatch(product.id, batch)}
                             style={({ pressed }) => [
                               styles.confirmBatchBtn,
                               isConfirmed && styles.confirmBatchBtnActive,
-                              pressed && { transform: [{ scale: 0.96 }] },
+                              pressed && { transform: [{ scale: 0.97 }] },
                             ]}
                           >
                             <Ionicons
-                              color={isConfirmed ? '#04150F' : '#34D399'}
+                              color={isConfirmed ? '#FFFFFF' : '#047857'}
                               name="checkmark-circle"
                               size={20}
                             />
@@ -648,29 +763,32 @@ export default function WarehouseAuditScreen() {
                             >
                               {isConfirmed
                                 ? 'Confirmado'
-                                : isScaleMode
+                                : isProductWeight
                                 ? 'Peso Coincide'
                                 : 'Conteo Coincide'}
                             </Text>
                           </Pressable>
 
-                          {isScaleMode ? (
+                          {isProductWeight ? (
                             <Pressable
-                              onPress={() => handleOpenWeighModal(product, batch)}
+                              onPress={() =>
+                                handleOpenWeighModal(product.id, product.name, product.unit, batch)
+                              }
                               style={({ pressed }) => [
                                 styles.discrepancyBtnScale,
                                 isDiscrepant && styles.discrepancyBtnActive,
-                                pressed && { transform: [{ scale: 0.96 }] },
+                                pressed && { transform: [{ scale: 0.97 }] },
                               ]}
                             >
                               <Ionicons
-                                color={isDiscrepant ? '#F87171' : '#FBBF24'}
+                                color={isDiscrepant ? colors.dangerDark : '#B45309'}
                                 name="scale-outline"
                                 size={18}
                               />
                               <Text
                                 style={[
                                   styles.discrepancyBtnText,
+                                  { color: '#B45309' },
                                   isDiscrepant && styles.discrepancyBtnTextActive,
                                 ]}
                               >
@@ -679,25 +797,28 @@ export default function WarehouseAuditScreen() {
                             </Pressable>
                           ) : (
                             <Pressable
-                              onPress={() => handleOpenCountModal(product, batch)}
+                              onPress={() =>
+                                handleOpenCountModal(product.id, product.name, product.unit, batch)
+                              }
                               style={({ pressed }) => [
                                 styles.discrepancyBtnCount,
                                 isDiscrepant && styles.discrepancyBtnActive,
-                                pressed && { transform: [{ scale: 0.96 }] },
+                                pressed && { transform: [{ scale: 0.97 }] },
                               ]}
                             >
                               <Ionicons
-                                color={isDiscrepant ? '#F87171' : '#38BDF8'}
+                                color={isDiscrepant ? colors.dangerDark : colors.primary}
                                 name="keypad-outline"
                                 size={18}
                               />
                               <Text
                                 style={[
                                   styles.discrepancyBtnText,
+                                  { color: colors.primary },
                                   isDiscrepant && styles.discrepancyBtnTextActive,
                                 ]}
                               >
-                                {isDiscrepant ? 'Corregir' : 'Digitar Cajas'}
+                                {isDiscrepant ? 'Corregir' : `Digitar ${product.unit}`}
                               </Text>
                             </Pressable>
                           )}
@@ -711,17 +832,17 @@ export default function WarehouseAuditScreen() {
           );
         })}
 
-        {auditPlan?.unlisted_items && auditPlan.unlisted_items.length > 0 && (
+        {unlistedItems.length > 0 && (
           <View style={styles.unlistedSection}>
             <View style={styles.unlistedSectionHeader}>
-              <Ionicons color="#38BDF8" name="cube-outline" size={20} />
+              <Ionicons color={colors.primary} name="cube-outline" size={20} />
               <Text style={styles.unlistedSectionTitle}>
-                Productos Sobrantes en Pasillo ({auditPlan.unlisted_items.length})
+                Productos Sobrantes Registrados ({unlistedItems.length})
               </Text>
             </View>
 
-            {auditPlan.unlisted_items.map((item: UnlistedItem) => (
-              <View key={item.id} style={styles.unlistedItemCard}>
+            {unlistedItems.map((item) => (
+              <View key={String(item.id)} style={styles.unlistedItemCard}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.unlistedItemName}>{item.product_name}</Text>
                   <Text style={styles.unlistedItemSub}>
@@ -736,21 +857,35 @@ export default function WarehouseAuditScreen() {
           </View>
         )}
 
-        <Pressable
-          onPress={() => {
-            setUnlistedUnit(isScaleMode ? 'kg' : 'Cajas');
-            setShowUnlistedModal(true);
-          }}
-          style={styles.unlistedTriggerBtn}
-        >
-          <Ionicons color="#38BDF8" name="add-circle-outline" size={22} />
-          <Text style={styles.unlistedTriggerBtnText}>
-            [ + Registrar Producto No Listado / Sobrante ]
-          </Text>
-        </Pressable>
+        {auditPlan && auditPlan.products.length > 0 ? (
+          <Pressable
+            onPress={() => {
+              const firstProd = auditPlan.products[0];
+              if (firstProd) {
+                setUnlistedIngredientId(firstProd.id);
+                setUnlistedUnit(firstProd.unit);
+              }
+              setShowUnlistedModal(true);
+            }}
+            style={styles.unlistedTriggerBtn}
+          >
+            <Ionicons color={colors.primary} name="add-circle-outline" size={22} />
+            <Text style={styles.unlistedTriggerBtnText}>
+              + Registrar Producto No Listado / Sobrante
+            </Text>
+          </Pressable>
+        ) : null}
 
-        <Pressable onPress={handleFinalizeZone} style={styles.finalizeZoneBtn}>
-          <Ionicons color="#04150F" name="shield-checkmark" size={24} />
+        <Pressable
+          disabled={submitting}
+          onPress={handleFinalizeZone}
+          style={({ pressed }) => [
+            styles.finalizeZoneBtn,
+            pressed && { opacity: 0.92, transform: [{ translateY: 2 }] },
+          ]}
+        >
+          <ExecutiveGradient variant="bright" />
+          <Ionicons color="#FFFFFF" name="shield-checkmark" size={24} />
           <Text style={styles.finalizeZoneBtnText}>
             Finalizar y Consolidar Auditoría de Zona
           </Text>
@@ -775,7 +910,7 @@ export default function WarehouseAuditScreen() {
                 </Text>
               </View>
               <Pressable onPress={() => setShowWeighModal(false)} style={styles.closeModalCircle}>
-                <Ionicons color="#CBD5E1" name="close" size={20} />
+                <Ionicons color={colors.textSecondary} name="close" size={20} />
               </Pressable>
             </View>
 
@@ -836,8 +971,8 @@ export default function WarehouseAuditScreen() {
 
             <CustomNumpad
               allowDecimal={weighActiveField === 'gross'}
-              confirmColor="#10B981"
-              confirmLabel="Confirmar Pesaje Neto"
+              confirmColor={colors.success}
+              confirmLabel="Confirmar Pesaje"
               onCancel={() => setShowWeighModal(false)}
               onChange={(val) => {
                 if (weighActiveField === 'gross') {
@@ -874,14 +1009,14 @@ export default function WarehouseAuditScreen() {
           <View style={styles.modalSheet}>
             <CustomNumpad
               allowDecimal={false}
-              confirmColor="#38BDF8"
-              confirmLabel="Confirmar Conteo de Cajas"
+              confirmColor={colors.primary}
+              confirmLabel="Confirmar Conteo"
               onCancel={() => setShowCountModal(false)}
               onChange={(val) => setCountInput(val)}
               onConfirm={handleConfirmCounting}
               subtitle={`Sistema espera: ${countTarget?.batch.expected_quantity} ${countTarget?.unit}`}
               title={`Conteo: ${countTarget?.productName ?? ''}`}
-              unit={countTarget?.unit ?? 'Cajas'}
+              unit={countTarget?.unit ?? 'und'}
               value={countInput}
             />
           </View>
@@ -897,7 +1032,7 @@ export default function WarehouseAuditScreen() {
         <View style={styles.modalOverlayCenter}>
           <View style={styles.justificationCard}>
             <View style={styles.justificationHeader}>
-              <Ionicons color="#F87171" name="alert-circle" size={28} />
+              <Ionicons color={colors.danger} name="alert-circle" size={28} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.justificationTitle}>Descuadre en Lote</Text>
                 <Text style={styles.justificationSub}>
@@ -922,9 +1057,9 @@ export default function WarehouseAuditScreen() {
             <View style={styles.justificationButtonsList}>
               <Pressable
                 onPress={() => handleSaveDiscrepancyReason('FALTANTE')}
-                style={({ pressed }) => [styles.justChoiceBtn, styles.justChoiceFaltante, pressed && { opacity: 0.8 }]}
+                style={({ pressed }) => [styles.justChoiceBtn, styles.justChoiceFaltante, pressed && { opacity: 0.85 }]}
               >
-                <Ionicons color="#38BDF8" name="help-circle-outline" size={26} />
+                <Ionicons color={colors.primary} name="help-circle-outline" size={26} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.justChoiceTitle}>Faltante no justificado</Text>
                   <Text style={styles.justChoiceDesc}>Mercancía no encontrada físicamente en ubicación</Text>
@@ -933,29 +1068,29 @@ export default function WarehouseAuditScreen() {
 
               <Pressable
                 onPress={() => handleSaveDiscrepancyReason('AVERIA')}
-                style={({ pressed }) => [styles.justChoiceBtn, styles.justChoiceAveria, pressed && { opacity: 0.8 }]}
+                style={({ pressed }) => [styles.justChoiceBtn, styles.justChoiceAveria, pressed && { opacity: 0.85 }]}
               >
-                <Ionicons color="#F59E0B" name="construct-outline" size={26} />
+                <Ionicons color="#B45309" name="construct-outline" size={26} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.justChoiceTitle}>
-                    {isScaleMode ? 'Avería / Deshuese / Merma' : 'Avería Física / Empaque Roto'}
+                    {pendingDiscrepancy?.isWeightMode ? 'Avería / Deshuese / Merma' : 'Avería Física / Empaque Roto'}
                   </Text>
                   <Text style={styles.justChoiceDesc}>
-                    {isScaleMode
+                    {pendingDiscrepancy?.isWeightMode
                       ? 'Deshuese, merma por descongelación o daño en pieza'
-                      : 'Caja rota, daño en empaque o envases averiados'}
+                      : 'Empaque roto, daño físico o producto averiado'}
                   </Text>
                 </View>
               </Pressable>
 
               <Pressable
                 onPress={() => handleSaveDiscrepancyReason('VENCIDO')}
-                style={({ pressed }) => [styles.justChoiceBtn, styles.justChoiceVencido, pressed && { opacity: 0.8 }]}
+                style={({ pressed }) => [styles.justChoiceBtn, styles.justChoiceVencido, pressed && { opacity: 0.85 }]}
               >
-                <Ionicons color="#EF4444" name="warning-outline" size={26} />
+                <Ionicons color={colors.dangerDark} name="warning-outline" size={26} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.justChoiceTitle}>
-                    {isScaleMode ? 'Descomposición / Caducidad FEFO' : 'Vencido / Cuarentena Sanitaria'}
+                    {pendingDiscrepancy?.isWeightMode ? 'Descomposición / Caducidad FEFO' : 'Vencido / Cuarentena Sanitaria'}
                   </Text>
                   <Text style={styles.justChoiceDesc}>Fecha expirada o alteración organoléptica / frío</Text>
                 </View>
@@ -988,13 +1123,13 @@ export default function WarehouseAuditScreen() {
                 </Text>
               </View>
               <Pressable onPress={() => setShowUnlistedModal(false)} style={styles.closeModalCircle}>
-                <Ionicons color="#CBD5E1" name="close" size={20} />
+                <Ionicons color={colors.textSecondary} name="close" size={20} />
               </Pressable>
             </View>
 
             <ScrollView contentContainerStyle={{ gap: 12 }}>
               <View style={styles.unlistedHeaderNotice}>
-                <Ionicons color="#38BDF8" name="information-circle-outline" size={20} />
+                <Ionicons color={colors.primary} name="information-circle-outline" size={20} />
                 <Text style={styles.unlistedHeaderNoticeText}>
                   Cero cámaras: Registra el sobrante físico encontrado directamente con el teclado numérico.
                 </Text>
@@ -1002,43 +1137,54 @@ export default function WarehouseAuditScreen() {
 
               <View style={styles.unlistedFieldsBox}>
                 <View style={styles.unlistedInputRow}>
-                  <Text style={styles.unlistedInputLabel}>Nombre del Producto:</Text>
-                  <Pressable
-                    onPress={() => {
-                      if (typeof Alert.prompt === 'function') {
-                        Alert.prompt('Nombre del Producto', 'Ej. Pernil de Cerdo', (val) =>
-                          setUnlistedName(val)
+                  <Text style={styles.unlistedInputLabel}>Producto / SKU en MySQL:</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {(auditPlan?.products ?? []).map((p) => {
+                        const selected = unlistedIngredientId === p.id;
+                        return (
+                          <Pressable
+                            key={p.id}
+                            onPress={() => {
+                              setUnlistedIngredientId(p.id);
+                              setUnlistedUnit(p.unit);
+                            }}
+                            style={[
+                              styles.zonePill,
+                              selected && (isScaleMode ? styles.zonePillActiveScale : styles.zonePillActiveCount),
+                            ]}
+                          >
+                            <Text style={[styles.zonePillText, selected && styles.zonePillTextActive]}>
+                              {p.name}
+                            </Text>
+                          </Pressable>
                         );
-                      } else {
-                        setUnlistedName(isScaleMode ? 'Pechuga a Granel' : 'Salchichón Caja');
-                      }
-                    }}
-                    style={styles.unlistedInputPressable}
-                  >
-                    <Text style={styles.unlistedInputText}>
-                      {unlistedName || 'Toca para ingresar nombre'}
-                    </Text>
-                  </Pressable>
+                      })}
+                    </View>
+                  </ScrollView>
                 </View>
 
                 <View style={styles.unlistedInputRow}>
-                  <Text style={styles.unlistedInputLabel}>Lote en la Caja/Canastilla:</Text>
-                  <Pressable
-                    onPress={() => {
-                      if (typeof Alert.prompt === 'function') {
-                        Alert.prompt('Número de Lote', 'Ej. LOTE-2026-99', (val) =>
-                          setUnlistedBatch(val)
-                        );
-                      } else {
-                        setUnlistedBatch('LOTE-SOBR-01');
-                      }
-                    }}
-                    style={styles.unlistedInputPressable}
-                  >
-                    <Text style={styles.unlistedInputText}>
-                      {unlistedBatch || 'Toca para ingresar lote'}
-                    </Text>
-                  </Pressable>
+                  <Text style={styles.unlistedInputLabel}>Código de Lote:</Text>
+                  <TextInput
+                    autoCapitalize="characters"
+                    onChangeText={setUnlistedBatch}
+                    placeholder="Ej. LOT-SOBR-2026"
+                    placeholderTextColor={colors.textMuted}
+                    style={styles.unlistedTextInput}
+                    value={unlistedBatch}
+                  />
+                </View>
+
+                <View style={styles.unlistedInputRow}>
+                  <Text style={styles.unlistedInputLabel}>Fecha de Vencimiento (opcional YYYY-MM-DD):</Text>
+                  <TextInput
+                    onChangeText={setUnlistedExpiration}
+                    placeholder="Ej. 2026-12-30"
+                    placeholderTextColor={colors.textMuted}
+                    style={styles.unlistedTextInput}
+                    value={unlistedExpiration}
+                  />
                 </View>
 
                 <View style={styles.unlistedInputRow}>
@@ -1047,9 +1193,9 @@ export default function WarehouseAuditScreen() {
                   </Text>
                   <Pressable
                     onPress={() => setUnlistedActiveField('qty')}
-                    style={[styles.unlistedInputPressable, { borderColor: '#38BDF8' }]}
+                    style={[styles.unlistedInputPressable, { borderColor: colors.primary }]}
                   >
-                    <Text style={[styles.unlistedInputText, { color: '#38BDF8', fontWeight: '800' }]}>
+                    <Text style={[styles.unlistedInputText, { color: colors.primary, fontWeight: '800' }]}>
                       {unlistedQty ? `${unlistedQty} ${unlistedUnit}` : 'Tocar para abrir Teclado'}
                     </Text>
                   </Pressable>
@@ -1059,7 +1205,7 @@ export default function WarehouseAuditScreen() {
               {unlistedActiveField === 'qty' && (
                 <CustomNumpad
                   allowDecimal={isScaleMode}
-                  confirmColor="#38BDF8"
+                  confirmColor={colors.primary}
                   confirmLabel="Fijar Cantidad"
                   onCancel={() => setUnlistedActiveField(null)}
                   onChange={(val) => setUnlistedQty(val)}
@@ -1070,9 +1216,19 @@ export default function WarehouseAuditScreen() {
                 />
               )}
 
-              <Pressable onPress={handleSaveUnlisted} style={styles.saveUnlistedBtn}>
-                <Ionicons color="#04150F" name="save" size={20} />
-                <Text style={styles.saveUnlistedBtnText}>Registrar como Sobrante en Pasillo</Text>
+              <Pressable
+                disabled={submitting}
+                onPress={handleSaveUnlisted}
+                style={({ pressed }) => [
+                  styles.saveUnlistedBtn,
+                  pressed && { opacity: 0.92, transform: [{ translateY: 2 }] },
+                ]}
+              >
+                <ExecutiveGradient variant="bright" />
+                <Ionicons color="#FFFFFF" name="save" size={20} />
+                <Text style={styles.saveUnlistedBtnText}>
+                  {submitting ? 'Registrando en MySQL...' : 'Registrar como Sobrante en Pasillo'}
+                </Text>
               </Pressable>
             </ScrollView>
           </View>
@@ -1085,16 +1241,16 @@ export default function WarehouseAuditScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0B0F19',
+    backgroundColor: colors.background,
   },
   center: {
     flex: 1,
-    backgroundColor: '#0B0F19',
+    backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
   loadingText: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     marginTop: 12,
     fontSize: 14,
     fontWeight: '600',
@@ -1103,36 +1259,41 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.sm + 2,
     gap: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
-    backgroundColor: '#0F172A',
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
   },
   backBtn: {
     padding: 8,
     borderRadius: radius.sm,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
   },
   headerTitle: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 16,
     fontWeight: '800',
   },
   headerSub: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 12,
   },
   natureModeBadge: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radius.pill,
+    borderWidth: 1,
   },
   natureBadgeScale: {
-    backgroundColor: '#064E3B',
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successBorder,
   },
   natureBadgeCount: {
-    backgroundColor: '#0C4A6E',
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
   },
   natureModeBadgeText: {
     fontSize: 10,
@@ -1140,37 +1301,37 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   natureBadgeScaleText: {
-    color: '#A7F3D0',
+    color: '#047857',
   },
   natureBadgeCountText: {
-    color: '#BAE6FD',
+    color: colors.primary,
   },
   zoneSelectorContainer: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     paddingVertical: 8,
     paddingHorizontal: spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
+    borderBottomColor: colors.border,
   },
   zonePill: {
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: radius.pill,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.background,
     marginRight: 8,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: colors.borderStrong,
   },
   zonePillActiveScale: {
-    backgroundColor: '#064E3B',
-    borderColor: '#10B981',
+    backgroundColor: colors.success,
+    borderColor: '#047857',
   },
   zonePillActiveCount: {
-    backgroundColor: '#0C4A6E',
-    borderColor: '#38BDF8',
+    backgroundColor: colors.primary,
+    borderColor: colors.primaryPressed,
   },
   zonePillText: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1179,20 +1340,22 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   statusBar: {
-    backgroundColor: '#111827',
+    backgroundColor: colors.surface,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
+    borderBottomColor: colors.border,
     gap: 6,
   },
   statusBarRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   statusProgressText: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '800',
   },
@@ -1201,36 +1364,43 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   counterChipGreen: {
-    backgroundColor: '#064E3B',
+    backgroundColor: colors.successSoft,
+    borderWidth: 1,
+    borderColor: colors.successBorder,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radius.pill,
   },
   counterChipGreenText: {
-    color: '#34D399',
+    color: '#047857',
     fontSize: 11,
     fontWeight: '800',
   },
   counterChipRed: {
-    backgroundColor: '#450A0A',
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radius.pill,
   },
   counterChipRedText: {
-    color: '#F87171',
+    color: colors.dangerDark,
     fontSize: 11,
     fontWeight: '800',
   },
   progressBarBg: {
-    height: 6,
-    backgroundColor: '#1E293B',
+    height: 8,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.pill,
     overflow: 'hidden',
   },
   progressBarFill: {
     height: '100%',
     borderRadius: radius.pill,
+    overflow: 'hidden',
   },
   scroll: {
     padding: spacing.md,
@@ -1245,35 +1415,36 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   modeNoticeScale: {
-    backgroundColor: '#022C22',
-    borderColor: '#059669',
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successBorder,
   },
   modeNoticeCount: {
-    backgroundColor: '#082F49',
-    borderColor: '#0284C7',
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
   },
   modeNoticeTitle: {
     fontSize: 12,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   modeNoticeDesc: {
-    color: '#CBD5E1',
+    color: colors.textSecondary,
     fontSize: 11,
     marginTop: 2,
   },
   productMasterCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: colors.border,
     overflow: 'hidden',
+    ...softShadow,
   },
   productMasterHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     padding: spacing.md,
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
   },
   productTitleRow: {
     flexDirection: 'row',
@@ -1281,56 +1452,66 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   productName: {
-    color: '#F8FAFC',
-    fontSize: 17,
+    color: colors.text,
+    fontSize: 16,
     fontWeight: '900',
+    flex: 1,
+    flexShrink: 1,
   },
   skuBadge: {
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radius.pill,
+    flexShrink: 0,
   },
   skuBadgeText: {
-    color: '#CBD5E1',
+    color: colors.textSecondary,
     fontSize: 11,
     fontWeight: '700',
   },
   locationLabel: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 12,
     fontWeight: '700',
     marginTop: 3,
   },
   masterStockRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     marginTop: 6,
   },
   masterExpectedText: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 13,
   },
   badgeSuccess: {
-    backgroundColor: '#064E3B',
+    backgroundColor: colors.successSoft,
+    borderWidth: 1,
+    borderColor: colors.successBorder,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radius.pill,
   },
   badgeSuccessText: {
-    color: '#34D399',
+    color: '#047857',
     fontSize: 10,
     fontWeight: '800',
   },
   badgeWarning: {
-    backgroundColor: '#450A0A',
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radius.pill,
   },
   badgeWarningText: {
-    color: '#F87171',
+    color: colors.dangerDark,
     fontSize: 10,
     fontWeight: '800',
   },
@@ -1338,67 +1519,71 @@ const styles = StyleSheet.create({
     paddingLeft: 8,
   },
   batchesDetailContainer: {
-    backgroundColor: '#020617',
+    backgroundColor: colors.background,
     borderTopWidth: 1,
-    borderTopColor: '#1E293B',
+    borderTopColor: colors.border,
     padding: spacing.md,
     gap: 10,
   },
   batchesDetailTitle: {
-    color: '#64748B',
+    color: colors.textMuted,
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
   batchRowCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderRadius: radius.md,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: colors.borderStrong,
     gap: 10,
   },
   batchRowConfirmed: {
-    borderColor: '#059669',
-    backgroundColor: '#022C22',
+    borderColor: colors.successBorder,
+    backgroundColor: colors.successSoft,
   },
   batchRowDiscrepant: {
-    borderColor: '#DC2626',
-    backgroundColor: '#2A0808',
+    borderColor: colors.dangerBorder,
+    backgroundColor: colors.dangerSoft,
   },
   batchInfoCol: {
     gap: 4,
   },
   batchCodeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   batchCodeText: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 15,
     fontWeight: '800',
   },
   batchExpiryText: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 12,
   },
   quantitiesRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   batchExpectedQty: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 13,
   },
   batchPhysicalDiff: {
-    color: '#F87171',
+    color: colors.dangerDark,
     fontSize: 13,
     fontWeight: '800',
   },
   discrepancyReasonBadge: {
-    backgroundColor: 'rgba(220, 38, 38, 0.2)',
+    backgroundColor: '#FEE2E2',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.pill,
@@ -1406,7 +1591,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   discrepancyReasonText: {
-    color: '#FCA5A5',
+    color: colors.dangerDark,
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1418,119 +1603,129 @@ const styles = StyleSheet.create({
   confirmBatchBtn: {
     flex: 2,
     height: 48,
-    backgroundColor: '#064E3B',
+    backgroundColor: colors.successSoft,
     borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     borderWidth: 1,
-    borderColor: '#059669',
+    borderColor: colors.successBorder,
+    borderBottomWidth: 2,
   },
   confirmBatchBtnActive: {
-    backgroundColor: '#10B981',
-    borderColor: '#34D399',
+    backgroundColor: colors.success,
+    borderColor: '#047857',
+    borderBottomWidth: 3,
   },
   confirmBatchBtnText: {
-    color: '#34D399',
+    color: '#047857',
     fontSize: 13,
     fontWeight: '800',
   },
   confirmBatchBtnTextActive: {
-    color: '#04150F',
+    color: '#FFFFFF',
     fontWeight: '900',
   },
   discrepancyBtnScale: {
     flex: 1.5,
     height: 48,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.warningSoft,
     borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
     borderWidth: 1,
-    borderColor: '#F59E0B',
+    borderColor: colors.warningBorder,
+    borderBottomWidth: 2,
   },
   discrepancyBtnCount: {
     flex: 1.5,
     height: 48,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.primarySoft,
     borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
     borderWidth: 1,
-    borderColor: '#38BDF8',
+    borderColor: colors.primaryBorder,
+    borderBottomWidth: 2,
   },
   discrepancyBtnActive: {
-    backgroundColor: '#450A0A',
-    borderColor: '#DC2626',
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerBorder,
   },
   discrepancyBtnText: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 12,
     fontWeight: '800',
   },
   discrepancyBtnTextActive: {
-    color: '#F87171',
+    color: colors.dangerDark,
   },
   unlistedSection: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.md,
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: colors.border,
     gap: 8,
+    ...softShadow,
   },
   unlistedSectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
+    borderBottomColor: colors.border,
     paddingBottom: 6,
   },
   unlistedSectionTitle: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 14,
     fontWeight: '800',
   },
   unlistedItemCard: {
-    backgroundColor: '#020617',
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.md,
     padding: 10,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
   },
   unlistedItemName: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 14,
     fontWeight: '800',
   },
   unlistedItemSub: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 12,
     marginTop: 2,
   },
   unlistedFoundBadge: {
-    backgroundColor: '#0369A1',
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.pill,
   },
   unlistedFoundText: {
-    color: '#E0F2FE',
+    color: colors.primary,
     fontSize: 10,
     fontWeight: '800',
   },
   unlistedTriggerBtn: {
     height: 52,
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.primarySoft,
     borderRadius: radius.md,
     borderWidth: 1.5,
-    borderColor: '#0284C7',
+    borderColor: colors.primary,
     borderStyle: 'dashed',
     flexDirection: 'row',
     alignItems: 'center',
@@ -1538,36 +1733,44 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   unlistedTriggerBtnText: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 14,
     fontWeight: '800',
   },
   finalizeZoneBtn: {
     height: 56,
-    backgroundColor: '#10B981',
+    backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.primaryPressed,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
     borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
     marginTop: 10,
-    elevation: 4,
+    overflow: 'hidden',
+    ...executiveShadow,
   },
   finalizeZoneBtnText: {
-    color: '#04150F',
-    fontSize: 16,
+    color: '#FFFFFF',
+    fontSize: 15,
     fontWeight: '900',
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'flex-end',
   },
   modalSheet: {
     padding: spacing.md,
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
   weighModalHeader: {
     flexDirection: 'row',
@@ -1576,12 +1779,12 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   weighModalTitle: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 18,
     fontWeight: '900',
   },
   weighModalSub: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 13,
   },
   weighInputsRow: {
@@ -1591,31 +1794,32 @@ const styles = StyleSheet.create({
   },
   weighBoxInput: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: colors.background,
     borderRadius: radius.md,
     padding: 12,
     borderWidth: 1.5,
-    borderColor: '#334155',
+    borderColor: colors.borderStrong,
   },
   weighBoxInputActive: {
-    borderColor: '#10B981',
-    backgroundColor: '#062018',
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
   },
   weighBoxLabel: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 11,
     fontWeight: '700',
   },
   weighBoxValue: {
-    color: '#34D399',
+    color: colors.executiveDeep,
     fontSize: 22,
     fontWeight: '900',
     marginTop: 4,
+    fontVariant: ['tabular-nums'],
   },
   netLiveBox: {
-    backgroundColor: '#022C22',
+    backgroundColor: colors.successSoft,
     borderWidth: 1.5,
-    borderColor: '#059669',
+    borderColor: colors.successBorder,
     borderRadius: radius.md,
     padding: 12,
     flexDirection: 'row',
@@ -1624,40 +1828,42 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   netLiveLabel: {
-    color: '#A7F3D0',
+    color: '#047857',
     fontSize: 10,
     fontWeight: '900',
   },
   netLiveVal: {
-    color: '#34D399',
+    color: '#047857',
     fontSize: 24,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   tareDeductionLive: {
-    color: '#FDE68A',
+    color: '#B45309',
     fontSize: 12,
     fontWeight: '700',
   },
   expectedLive: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 11,
     marginTop: 2,
   },
   modalOverlayCenter: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: spacing.md,
   },
   justificationCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderRadius: radius.xl,
     padding: spacing.lg,
     width: '100%',
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: colors.border,
     gap: 12,
+    ...softShadow,
   },
   justificationHeader: {
     flexDirection: 'row',
@@ -1665,31 +1871,33 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   justificationTitle: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 18,
     fontWeight: '900',
   },
   justificationSub: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 13,
   },
   diffAlertBox: {
-    backgroundColor: '#450A0A',
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
     borderRadius: radius.md,
     padding: 12,
     gap: 4,
   },
   diffAlertText: {
-    color: '#CBD5E1',
+    color: colors.textSecondary,
     fontSize: 13,
   },
   diffAlertNumber: {
-    color: '#FCA5A5',
+    color: colors.dangerDark,
     fontSize: 15,
     fontWeight: '900',
   },
   justificationPrompt: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 14,
     fontWeight: '700',
     marginTop: 4,
@@ -1706,48 +1914,52 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   justChoiceFaltante: {
-    backgroundColor: '#431407',
-    borderColor: '#EA580C',
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
   },
   justChoiceAveria: {
-    backgroundColor: '#1E1B4B',
-    borderColor: '#6366F1',
+    backgroundColor: colors.warningSoft,
+    borderColor: colors.warningBorder,
   },
   justChoiceVencido: {
-    backgroundColor: '#14532D',
-    borderColor: '#22C55E',
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerBorder,
   },
   justChoiceEmoji: {
     fontSize: 24,
   },
   justChoiceTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 15,
     fontWeight: '900',
   },
   justChoiceDesc: {
-    color: '#CBD5E1',
+    color: colors.textSecondary,
     fontSize: 12,
     marginTop: 2,
   },
   closeJustModalBtn: {
     height: 48,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 6,
   },
   closeJustModalBtnText: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 14,
     fontWeight: '700',
   },
   unlistedModalSheet: {
     maxHeight: '85%',
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
     padding: spacing.md,
   },
   unlistedModalHeader: {
@@ -1757,75 +1969,92 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   unlistedModalTitle: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 18,
     fontWeight: '900',
   },
   unlistedModalSub: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 12,
     marginTop: 2,
   },
   closeModalCircle: {
     padding: 6,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.surfaceAlt,
     borderRadius: radius.pill,
   },
   unlistedHeaderNotice: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(56, 189, 248, 0.1)',
+    backgroundColor: colors.primarySoft,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    borderColor: colors.primaryBorder,
     borderRadius: radius.md,
     padding: 10,
   },
   unlistedHeaderNoticeText: {
-    color: '#BAE6FD',
+    color: colors.executiveDeep,
     fontSize: 12,
     fontWeight: '600',
     flex: 1,
   },
   unlistedFieldsBox: {
-    backgroundColor: '#020617',
+    backgroundColor: colors.background,
     borderRadius: radius.md,
     padding: 12,
     gap: 10,
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: colors.border,
   },
   unlistedInputRow: {
     gap: 4,
   },
   unlistedInputLabel: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 12,
     fontWeight: '700',
   },
   unlistedInputPressable: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: colors.borderStrong,
     borderRadius: radius.sm,
     padding: 10,
   },
   unlistedInputText: {
-    color: '#F8FAFC',
+    color: colors.text,
+    fontSize: 14,
+  },
+  unlistedTextInput: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    color: colors.text,
     fontSize: 14,
   },
   saveUnlistedBtn: {
     height: 52,
-    backgroundColor: '#38BDF8',
+    backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.primaryPressed,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
     borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     marginVertical: 10,
+    overflow: 'hidden',
+    ...executiveShadow,
   },
   saveUnlistedBtnText: {
-    color: '#04150F',
+    color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '900',
   },

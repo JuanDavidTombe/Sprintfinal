@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,20 +17,39 @@ import { Screen } from '@/components/Screen';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { colors, radius, spacing } from '@/constants/theme';
 import { adminService, type CriticalAlertItem } from '@/services/admin.service';
+import { getApiErrorMessage } from '@/utils/errors';
 
 export default function CriticalAlertsScreen() {
   const [alerts, setAlerts] = useState<CriticalAlertItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadAlerts = useCallback(async () => {
+    try {
+      const data = await adminService.getCriticalAlerts();
+      setError(null);
+      setAlerts(data.alerts);
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
     adminService
       .getCriticalAlerts()
       .then((data) => {
-        if (active) setAlerts(data.alerts);
+        if (!active) return;
+        setError(null);
+        setAlerts(data.alerts);
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        if (active) setError(getApiErrorMessage(err));
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -41,12 +61,8 @@ export default function CriticalAlertsScreen() {
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
-    adminService
-      .getCriticalAlerts()
-      .then((data) => setAlerts(data.alerts))
-      .catch(() => undefined)
-      .finally(() => setRefreshing(false));
-  }, []);
+    void loadAlerts();
+  }, [loadAlerts]);
 
   const handleDismiss = async (alertItem: CriticalAlertItem) => {
     Alert.alert(
@@ -57,10 +73,14 @@ export default function CriticalAlertsScreen() {
         {
           text: 'Marcar Atendida',
           onPress: async () => {
-            await adminService.dismissCriticalAlert(alertItem.id);
-            setAlerts((prev) =>
-              prev.map((a) => (a.id === alertItem.id ? { ...a, dismissed: true } : a)),
-            );
+            try {
+              await adminService.dismissCriticalAlert(alertItem.id);
+              setAlerts((prev) =>
+                prev.map((a) => (a.id === alertItem.id ? { ...a, dismissed: true } : a)),
+              );
+            } catch (err) {
+              Alert.alert('Error', getApiErrorMessage(err));
+            }
           },
         },
       ],
@@ -98,6 +118,22 @@ export default function CriticalAlertsScreen() {
             <ActivityIndicator color={colors.primary} size="large" />
             <Text style={styles.loadingText}>Analizando alertas críticas del sistema…</Text>
           </View>
+        ) : error ? (
+          <Card style={styles.emptyCard}>
+            <Ionicons color={colors.danger} name="cloud-offline-outline" size={48} />
+            <Text style={styles.emptyTitle}>Sin conexión con el servidor</Text>
+            <Text style={styles.emptySubtitle}>{error}</Text>
+            <Pressable
+              onPress={() => {
+                setLoading(true);
+                void loadAlerts();
+              }}
+              style={[styles.btnDismiss, { paddingHorizontal: spacing.lg, marginTop: 6 }]}
+            >
+              <Ionicons color="#FFFFFF" name="refresh" size={16} />
+              <Text style={styles.btnDismissText}>Reintentar</Text>
+            </Pressable>
+          </Card>
         ) : alerts.length === 0 ? (
           <Card style={styles.emptyCard}>
             <Ionicons color="#10B981" name="shield-checkmark" size={54} />
@@ -125,17 +161,23 @@ export default function CriticalAlertsScreen() {
                     <View
                       style={[
                         styles.categoryBadge,
-                        item.category.includes('SANITARIA') && { backgroundColor: 'rgba(239, 68, 68, 0.2)' },
-                        item.category.includes('PRODUCCIÓN') && { backgroundColor: 'rgba(245, 158, 11, 0.2)' },
+                        item.category.includes('SANITARIA') && {
+                          backgroundColor: colors.dangerSoft,
+                          borderColor: colors.dangerBorder,
+                        },
+                        item.category.includes('PRODUCCIÓN') && {
+                          backgroundColor: colors.warningSoft,
+                          borderColor: colors.warningBorder,
+                        },
                       ]}
                     >
                       <Ionicons
                         color={
                           item.category.includes('SANITARIA')
-                            ? '#EF4444'
+                            ? colors.dangerDark
                             : item.category.includes('PRODUCCIÓN')
-                              ? '#F59E0B'
-                              : '#38BDF8'
+                              ? '#B45309'
+                              : colors.primary
                         }
                         name={
                           item.category.includes('SANITARIA')
@@ -146,7 +188,20 @@ export default function CriticalAlertsScreen() {
                         }
                         size={14}
                       />
-                      <Text style={styles.categoryText}>{item.category}</Text>
+                      <Text
+                        style={[
+                          styles.categoryText,
+                          {
+                            color: item.category.includes('SANITARIA')
+                              ? colors.dangerDark
+                              : item.category.includes('PRODUCCIÓN')
+                                ? '#B45309'
+                                : colors.primary,
+                          },
+                        ]}
+                      >
+                        {item.category}
+                      </Text>
                     </View>
 
                     <View
@@ -184,6 +239,26 @@ export default function CriticalAlertsScreen() {
                   </View>
                 </View>
 
+                {item.type === 'SOS_ALERT' && (item.maps_url || (item.latitude != null && item.longitude != null)) ? (
+                  <Pressable
+                    onPress={() => {
+                      const url =
+                        item.maps_url ||
+                        `https://maps.google.com/?q=${item.latitude},${item.longitude}`;
+                      Linking.openURL(url).catch(() =>
+                        Alert.alert('Error', 'No se pudo abrir la aplicación de mapas.'),
+                      );
+                    }}
+                    style={({ pressed }) => [
+                      styles.btnMap,
+                      pressed && { opacity: 0.85 },
+                    ]}
+                  >
+                    <Ionicons color={colors.primary} name="location" size={18} />
+                    <Text style={styles.btnMapText}>Ver Ubicación GPS</Text>
+                  </Pressable>
+                ) : null}
+
                 {!isDismissed ? (
                   <Pressable
                     onPress={() => handleDismiss(item)}
@@ -215,14 +290,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: 'rgba(56, 189, 248, 0.1)',
+    backgroundColor: colors.primarySoft,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(56, 189, 248, 0.25)',
+    borderBottomColor: colors.primaryBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
   bannerText: {
-    color: '#BAE6FD',
+    color: colors.executiveDeep,
     fontSize: 12,
     fontWeight: '600',
     flex: 1,
@@ -252,7 +327,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.xl,
   },
   emptyTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 20,
     fontWeight: '900',
   },
@@ -268,27 +343,29 @@ const styles = StyleSheet.create({
     borderRadius: radius.xl,
     padding: spacing.md + 2,
     gap: spacing.md,
-    borderWidth: 2,
-    borderColor: 'rgba(239, 68, 68, 0.4)',
+    borderWidth: 1.5,
+    borderColor: colors.dangerBorder,
   },
   cardEmergency: {
-    borderColor: '#EF4444',
-    backgroundColor: '#1C1014',
-    shadowColor: '#EF4444',
-    shadowOpacity: 0.3,
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft,
+    shadowColor: '#991B1B',
+    shadowOpacity: 0.2,
     shadowRadius: 10,
     elevation: 4,
   },
   cardDismissed: {
     borderColor: colors.border,
     backgroundColor: colors.surface,
-    opacity: 0.7,
+    opacity: 0.78,
   },
   cardHeader: {
     gap: spacing.xs,
   },
   badgeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     alignItems: 'center',
     justifyContent: 'space-between',
   },
@@ -296,47 +373,53 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(56, 189, 248, 0.2)',
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.pill,
   },
   categoryText: {
-    color: '#FFFFFF',
+    color: colors.primary,
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.5,
   },
   severityBadge: {
-    backgroundColor: 'rgba(239, 68, 68, 0.2)',
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.pill,
   },
   severityEmergency: {
-    backgroundColor: '#DC2626',
+    backgroundColor: colors.danger,
+    borderColor: colors.dangerDark,
   },
   severityDismissed: {
     backgroundColor: colors.surfaceAlt,
+    borderColor: colors.border,
   },
   severityText: {
-    color: '#EF4444',
+    color: colors.dangerDark,
     fontSize: 11,
     fontWeight: '900',
   },
   title: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 18,
     fontWeight: '900',
     marginTop: 2,
   },
   message: {
-    color: colors.text,
+    color: colors.textSecondary,
     fontSize: 14,
     lineHeight: 20,
   },
   impactBox: {
-    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+    backgroundColor: colors.background,
     borderRadius: radius.lg,
     padding: spacing.sm + 4,
     gap: 4,
@@ -356,24 +439,43 @@ const styles = StyleSheet.create({
     minWidth: 80,
   },
   impactValue: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
     flex: 1,
+  },
+  btnMap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    paddingVertical: spacing.sm + 4,
+    borderRadius: radius.lg,
+  },
+  btnMapText: {
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: '800',
   },
   btnDismiss: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
+    backgroundColor: colors.primary,
+    borderTopWidth: 1,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
     paddingVertical: spacing.sm + 4,
     borderRadius: radius.lg,
   },
   btnDismissPressed: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primaryPressed,
+    transform: [{ translateY: 1 }],
   },
   btnDismissText: {
     color: '#FFFFFF',

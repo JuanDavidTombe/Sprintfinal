@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\CloudinaryService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rules\Password;
 
 class ProfileController extends Controller
 {
@@ -40,13 +42,30 @@ class ProfileController extends Controller
     public function uploadPhoto(Request $request)
     {
         $request->validate([
-            'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+            'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
 
         $user = $request->user();
-        $path = $request->file('photo')->store("photos/{$user->id}", 'public');
+        $file = $request->file('photo');
 
-        if ($user->photo_url) {
+        // Subir a Cloudinary (igual que en adminSena)
+        $cloudinaryUrl = CloudinaryService::upload($file);
+
+        if ($cloudinaryUrl) {
+            $user->forceFill(['photo_url' => $cloudinaryUrl])->save();
+
+            return response()->json([
+                'message' => 'Fotografía subida a Cloudinary exitosamente',
+                'photo_url' => $cloudinaryUrl,
+                'preview' => $cloudinaryUrl,
+                'profile' => $user->fresh()->profileArray(),
+            ]);
+        }
+
+        // Respaldo local si Cloudinary no responde
+        $path = $file->store("photos/{$user->id}", 'public');
+
+        if ($user->photo_url && !str_starts_with($user->photo_url, 'http')) {
             Storage::disk('public')->delete($user->photo_url);
         }
 
@@ -56,7 +75,7 @@ class ProfileController extends Controller
             . base64_encode(Storage::disk('public')->get($path));
 
         return response()->json([
-            'message' => 'Fotografía actualizada correctamente',
+            'message' => 'Fotografía actualizada correctamente (local)',
             'photo_url' => $path,
             'preview' => $preview,
             'profile' => $user->fresh()->profileArray(),
@@ -94,7 +113,7 @@ class ProfileController extends Controller
     {
         $data = $request->validate([
             'current_password' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:6', 'confirmed'],
+            'password' => ['required', 'string', 'confirmed', Password::min(10)->mixedCase()->numbers()],
         ]);
 
         $user = $request->user();
@@ -153,6 +172,33 @@ class ProfileController extends Controller
 
         return response()->json([
             'message' => $revoked . ' sesión(es) externa(s) cerrada(s)',
+            'sessions' => $this->sessionsPayload($request),
+        ]);
+    }
+
+    public function revokeSession(Request $request, $tokenId)
+    {
+        $user = $request->user();
+        $currentId = optional($user->currentAccessToken())->id;
+
+        if ((int) $tokenId === (int) $currentId) {
+            return response()->json([
+                'message' => 'No puedes revocar tu sesión activa desde esta acción. Usa cerrar sesión.',
+            ], 422);
+        }
+
+        $token = $user->tokens()->where('id', $tokenId)->first();
+
+        if (! $token) {
+            return response()->json([
+                'message' => 'Sesión no encontrada o no pertenece a tu cuenta.',
+            ], 404);
+        }
+
+        $token->delete();
+
+        return response()->json([
+            'message' => 'Sesión revocada exitosamente.',
             'sessions' => $this->sessionsPayload($request),
         ]);
     }

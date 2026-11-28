@@ -30,9 +30,11 @@ class CompanySetting extends Model
             [
                 'company_name' => 'MICROMASTER B2B',
                 'tax_id' => '901.456.789-1',
-                'warehouse_address' => 'Cra. 45 # 12-40, Bodega Central, Medellin',
+                'warehouse_address' => 'Cra. 45 # 12-40, Bodega Central, Popayán',
                 'phone' => '+57 604 123 4567',
                 'email' => 'contacto@micromaster.com',
+                'version' => '2.5.0',
+                'environment' => 'Produccion',
             ]
         );
     }

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import QRCode from 'qrcode';
 import AppIcon from '../components/AppIcon';
 import { useLocation } from 'react-router-dom';
-import { stock } from '../services/api';
+import { stock, suppliers as suppliersApi } from '../services/api';
 import FreshCard from '../components/FreshCard';
 import TechBadge from '../components/TechBadge';
 import StatusBadge from '../components/StatusBadge';
@@ -82,59 +83,49 @@ function defaultExpirationFor(name) {
 }
 
 const QUALITY_CHECKS = [
-  { key: 'temperature', label: 'Temperatura de transporte dentro del rango reglamentario' },
   { key: 'packaging', label: 'Empaque íntegro, limpio y sin roturas ni derrames' },
   { key: 'labeling', label: 'Etiquetado con código de lote y fecha de vencimiento legible' },
-  { key: 'sanitary_registry', label: 'Registro sanitario INVIMA vigente y documentación legal' },
+  { key: 'sanitary_registry', label: 'Registro sanitario INVIMA vigente y documentación/factura legal' },
 ];
 
-function qrPattern(value, n = 21) {
-  let seed = 7;
-  for (let i = 0; i < value.length; i += 1) {
-    seed = (seed * 33 + value.charCodeAt(i)) % 2147483647;
-  }
-  const next = () => {
-    seed = (seed * 48271) % 2147483647;
-    return seed / 2147483647;
-  };
-  const grid = Array.from({ length: n }, () => Array(n).fill(false));
-  for (let y = 0; y < n; y += 1) {
-    for (let x = 0; x < n; x += 1) {
-      const inFinder = (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
-      if (!inFinder && next() > 0.5) grid[y][x] = true;
-    }
-  }
-  const drawFinder = (ox, oy) => {
-    for (let y = 0; y < 7; y += 1) {
-      for (let x = 0; x < 7; x += 1) {
-        const edge = x === 0 || y === 0 || x === 6 || y === 6;
-        const core = x >= 2 && x <= 4 && y >= 2 && y <= 4;
-        grid[oy + y][ox + x] = edge || core;
-      }
-    }
-  };
-  drawFinder(0, 0);
-  drawFinder(n - 7, 0);
-  drawFinder(0, n - 7);
-  return grid;
-}
-
-function qrSvg(value, size = 150) {
-  const n = 21;
-  const grid = qrPattern(value || 'sin-codigo', n);
-  const c = size / n;
-  let cells = '';
-  for (let y = 0; y < n; y += 1) {
-    for (let x = 0; x < n; x += 1) {
-      if (grid[y][x]) cells += `<rect x="${(x * c).toFixed(2)}" y="${(y * c).toFixed(2)}" width="${c.toFixed(2)}" height="${c.toFixed(2)}" />`;
-    }
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><rect width="${size}" height="${size}" fill="#ffffff"/><g fill="#0f172a">${cells}</g></svg>`;
-}
-
 function QrPreview({ value, size = 136 }) {
-  const src = useMemo(() => `data:image/svg+xml;utf8,${encodeURIComponent(qrSvg(value, size))}`, [value, size]);
-  return <img src={src} alt="Código QR del lote" width={size} height={size} className="bg-white rounded-xl border border-slate-200 p-1" />;
+  const [dataUrl, setDataUrl] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const text = String(value || 'SIN-CODIGO');
+    QRCode.toDataURL(text, { width: size, margin: 1, errorCorrectionLevel: 'M' })
+      .then((url) => {
+        if (active) setDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [value, size]);
+
+  if (!dataUrl) {
+    return (
+      <div
+        style={{ width: size, height: size }}
+        className="bg-mm-bg rounded-xl border border-mm-border flex items-center justify-center text-[10px] text-mm-text-muted font-semibold"
+      >
+        QR...
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={dataUrl}
+      alt={`Código QR ${value || ''}`}
+      width={size}
+      height={size}
+      className="bg-mm-surface rounded-xl border border-slate-200 p-1"
+    />
+  );
 }
 
 export default function MicroStock({ user }) {
@@ -164,6 +155,10 @@ export default function MicroStock({ user }) {
   const [blockTarget, setBlockTarget] = useState(null);
   const [blockReason, setBlockReason] = useState('');
   const [labelTarget, setLabelTarget] = useState(null);
+  const [labelQrSvg, setLabelQrSvg] = useState('');
+
+  const [suppliersList, setSuppliersList] = useState([]);
+  const [tareStandards, setTareStandards] = useState([]);
 
   const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [poLoading, setPoLoading] = useState(false);
@@ -171,10 +166,7 @@ export default function MicroStock({ user }) {
   const [poFilterStatus, setPoFilterStatus] = useState('all');
   const [selectedPo, setSelectedPo] = useState(null);
   const [receptionZone, setReceptionZone] = useState('A-01');
-  const [receptionTemp, setReceptionTemp] = useState('3.2');
-  const [receptionTempNotes, setReceptionTempNotes] = useState('');
   const [receptionChecklist, setReceptionChecklist] = useState({
-    temperature: true,
     packaging: true,
     labeling: true,
     sanitary_registry: true,
@@ -182,12 +174,37 @@ export default function MicroStock({ user }) {
   const [receptionItems, setReceptionItems] = useState([]);
   const [receptionSubmitting, setReceptionSubmitting] = useState(false);
   const [receptionResult, setReceptionResult] = useState(null);
+
+  const [newPoOpen, setNewPoOpen] = useState(false);
+  const [newPoSupplierId, setNewPoSupplierId] = useState('');
+  const [newPoExpectedDate, setNewPoExpectedDate] = useState(() => isoDateOffset(0));
+  const [newPoInvoiceNumber, setNewPoInvoiceNumber] = useState('');
+  const [newPoNotes, setNewPoNotes] = useState('');
+  const [newPoInvoiceFile, setNewPoInvoiceFile] = useState(null);
+  const [newPoItems, setNewPoItems] = useState([{ ingredient_id: '', expected_quantity: '' }]);
+  const [newPoSubmitting, setNewPoSubmitting] = useState(false);
+
+  const [quickSupOpen, setQuickSupOpen] = useState(false);
+  const [quickSupName, setQuickSupName] = useState('');
+  const [quickSupTaxId, setQuickSupTaxId] = useState('');
+  const [quickSupPhone, setQuickSupPhone] = useState('');
+  const [quickSupRegistry, setQuickSupRegistry] = useState('');
+  const [quickSupSubmitting, setQuickSupSubmitting] = useState(false);
+
+  const [invoiceModalPo, setInvoiceModalPo] = useState(null);
+  const [invoiceUploadFile, setInvoiceUploadFile] = useState(null);
+  const [invoiceUploadNumber, setInvoiceUploadNumber] = useState('');
+  const [invoiceUploading, setInvoiceUploading] = useState(false);
+  const [invoiceOpeningId, setInvoiceOpeningId] = useState(null);
+
   const [feedback, setFeedback] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [movements, setMovements] = useState([]);
   const [reportFrom, setReportFrom] = useState(() => isoDateOffset(-120));
   const [reportTo, setReportTo] = useState(() => isoDateOffset(0));
   const [reportType, setReportType] = useState('all');
+
+  const defaultTareKg = useMemo(() => Number(tareStandards[0]?.weight_kg ?? 1.8), [tareStandards]);
 
   // Llenado de CRUDs (index - Listar): consulta por Axios las rutas de resumen de inventario, lotes FEFO, movimientos y ordenes de compra, guardando el JSON en cada estado
   const fetchInventorySummary = () => {
@@ -242,12 +259,30 @@ export default function MicroStock({ user }) {
     setPoLoading(true);
     stock.getPurchaseOrders()
       .then((res) => {
-        setPurchaseOrders(Array.isArray(res.data?.purchase_orders) ? res.data.purchase_orders : []);
+        const list = Array.isArray(res.data?.purchase_orders) ? res.data.purchase_orders : [];
+        setPurchaseOrders(list);
+        setSelectedPo((cur) => (cur ? list.find((p) => p.id === cur.id) || cur : null));
       })
       .catch((err) => {
         console.error('Error al cargar órdenes de compra:', err);
       })
       .finally(() => setPoLoading(false));
+  };
+
+  const fetchSuppliers = () => {
+    suppliersApi.index({ only_active: 1 })
+      .then((res) => {
+        setSuppliersList(Array.isArray(res.data?.suppliers) ? res.data.suppliers : []);
+      })
+      .catch(() => {});
+  };
+
+  const fetchTareStandards = () => {
+    stock.getTareStandards()
+      .then((res) => {
+        setTareStandards(Array.isArray(res.data?.tare_standards) ? res.data.tare_standards : []);
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -258,6 +293,8 @@ export default function MicroStock({ user }) {
       .catch(() => setLoadError(true));
     refreshSummary();
     fetchPurchaseOrders();
+    fetchSuppliers();
+    fetchTareStandards();
   }, [canView]);
 
   useEffect(() => {
@@ -273,7 +310,20 @@ export default function MicroStock({ user }) {
   useEffect(() => {
     if (!canView || view !== 'entradas') return;
     fetchPurchaseOrders();
+    fetchSuppliers();
+    fetchTareStandards();
   }, [canView, view]);
+
+  useEffect(() => {
+    if (!labelTarget) {
+      setLabelQrSvg('');
+      return;
+    }
+    const text = String(labelTarget.qr_code_hash || labelTarget.batch_code || '');
+    QRCode.toString(text, { type: 'svg', width: 120, margin: 1, errorCorrectionLevel: 'M' })
+      .then((svg) => setLabelQrSvg(svg))
+      .catch(() => setLabelQrSvg(''));
+  }, [labelTarget]);
 
   const handleSelectPo = (po) => {
     setSelectedPo(po);
@@ -282,14 +332,13 @@ export default function MicroStock({ user }) {
       return n.includes('pollo') || n.includes('carne') || n.includes('pescado');
     });
     setReceptionZone(hasRefrigerated ? 'Refrigerado' : 'A-01');
-    setReceptionTemp(hasRefrigerated ? '2.5' : '18.0');
-    setReceptionTempNotes('');
     setReceptionChecklist({
-      temperature: true,
       packaging: true,
       labeling: true,
       sanitary_registry: true,
     });
+    const tareInit = defaultTareKg;
+    const defaultStdId = tareStandards[0]?.id ? String(tareStandards[0].id) : 'manual';
     setReceptionItems(
       (po.items || []).map((it) => {
         const isVarWeight = it.is_variable_weight || isVariableWeightIngredient({ name: it.ingredient_name });
@@ -302,10 +351,12 @@ export default function MicroStock({ user }) {
           expected_quantity: it.expected_quantity,
           received_quantity: String(it.expected_quantity),
           is_variable_weight: isVarWeight,
-          gross_weight: isVarWeight ? String((it.expected_quantity + 2.5).toFixed(2)) : '',
-          tare_weight: isVarWeight ? '2.50' : '',
+          tare_standard_id: isVarWeight ? defaultStdId : 'manual',
+          gross_weight: isVarWeight ? String((it.expected_quantity + tareInit).toFixed(2)) : '',
+          tare_weight: isVarWeight ? String(tareInit.toFixed(2)) : '',
           expiration_date: defaultExpirationFor(it.ingredient_name),
           batch_code: '',
+          supplier_batch_code: '',
         };
       })
     );
@@ -318,7 +369,22 @@ export default function MicroStock({ user }) {
       const next = [...prev];
       const item = { ...next[idx], [field]: val };
 
-      if (field === 'gross_weight' || field === 'tare_weight') {
+      if (field === 'tare_standard_id') {
+        if (val !== 'manual') {
+          const found = tareStandards.find((t) => String(t.id) === String(val));
+          if (found) {
+            item.tare_weight = String(Number(found.weight_kg).toFixed(2));
+            const g = parseFloat(item.gross_weight) || 0;
+            const net = Math.max(0, g - Number(found.weight_kg));
+            if (item.gross_weight) {
+              item.received_quantity = net > 0 ? String(net.toFixed(2)) : '0';
+            }
+          }
+        }
+      } else if (field === 'gross_weight' || field === 'tare_weight') {
+        if (field === 'tare_weight') {
+          item.tare_standard_id = 'manual';
+        }
         const g = parseFloat(field === 'gross_weight' ? val : item.gross_weight) || 0;
         const t = parseFloat(field === 'tare_weight' ? val : item.tare_weight) || 0;
         const net = Math.max(0, g - t);
@@ -334,11 +400,13 @@ export default function MicroStock({ user }) {
     setReceptionItems((prev) => {
       const next = [...prev];
       const it = next[idx];
+      const currentTare = parseFloat(it.tare_weight);
+      const tareVal = !Number.isNaN(currentTare) && currentTare > 0 ? currentTare : defaultTareKg;
       next[idx] = {
         ...it,
         received_quantity: String(it.expected_quantity),
-        gross_weight: it.is_variable_weight ? String((it.expected_quantity + 2.5).toFixed(2)) : '',
-        tare_weight: it.is_variable_weight ? '2.50' : '',
+        gross_weight: it.is_variable_weight ? String((it.expected_quantity + tareVal).toFixed(2)) : '',
+        tare_weight: it.is_variable_weight ? String(tareVal.toFixed(2)) : '',
       };
       return next;
     });
@@ -346,12 +414,16 @@ export default function MicroStock({ user }) {
 
   const setAllItemsExact = () => {
     setReceptionItems((prev) =>
-      prev.map((it) => ({
-        ...it,
-        received_quantity: String(it.expected_quantity),
-        gross_weight: it.is_variable_weight ? String((it.expected_quantity + 2.5).toFixed(2)) : '',
-        tare_weight: it.is_variable_weight ? '2.50' : '',
-      }))
+      prev.map((it) => {
+        const currentTare = parseFloat(it.tare_weight);
+        const tareVal = !Number.isNaN(currentTare) && currentTare > 0 ? currentTare : defaultTareKg;
+        return {
+          ...it,
+          received_quantity: String(it.expected_quantity),
+          gross_weight: it.is_variable_weight ? String((it.expected_quantity + tareVal).toFixed(2)) : '',
+          tare_weight: it.is_variable_weight ? String(tareVal.toFixed(2)) : '',
+        };
+      })
     );
   };
 
@@ -403,25 +475,133 @@ export default function MicroStock({ user }) {
     };
   }, [receptionItems]);
 
-  const receptionTempVal = parseFloat(receptionTemp);
-  const isReceptionTempOutOfRange = !isNaN(receptionTempVal) && receptionTempVal > 4 && receptionZone === 'Refrigerado';
+  const handleCreateQuickSupplier = async () => {
+    if (!quickSupName.trim()) {
+      setFeedback({ type: 'error', message: 'Ingresa el nombre del proveedor.' });
+      return;
+    }
+    setQuickSupSubmitting(true);
+    try {
+      const res = await suppliersApi.store({
+        name: quickSupName.trim(),
+        tax_id: quickSupTaxId.trim() || null,
+        phone: quickSupPhone.trim() || null,
+        sanitary_registry: quickSupRegistry.trim() || null,
+      });
+      const created = res.data?.supplier;
+      if (created) {
+        setSuppliersList((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+        setNewPoSupplierId(String(created.id));
+      }
+      setQuickSupOpen(false);
+      setQuickSupName('');
+      setQuickSupTaxId('');
+      setQuickSupPhone('');
+      setQuickSupRegistry('');
+      setFeedback({ type: 'success', message: res.data?.message || 'Proveedor registrado y seleccionado.' });
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.response?.data?.message || 'No se pudo crear el proveedor.' });
+    } finally {
+      setQuickSupSubmitting(false);
+    }
+  };
+
+  const handleCreatePurchaseOrder = async (e) => {
+    e?.preventDefault?.();
+    if (!newPoSupplierId) {
+      setFeedback({ type: 'error', message: 'Selecciona o crea un proveedor para la Orden de Compra.' });
+      return;
+    }
+    const validItems = newPoItems
+      .filter((it) => it.ingredient_id && parseFloat(it.expected_quantity) > 0)
+      .map((it) => ({
+        ingredient_id: Number(it.ingredient_id),
+        expected_quantity: parseFloat(it.expected_quantity),
+      }));
+
+    if (validItems.length === 0) {
+      setFeedback({ type: 'error', message: 'Agrega al menos un insumo con cantidad mayor a cero.' });
+      return;
+    }
+
+    setNewPoSubmitting(true);
+    setFeedback(null);
+    try {
+      const fd = new FormData();
+      fd.append('supplier_id', newPoSupplierId);
+      fd.append('expected_date', newPoExpectedDate || isoDateOffset(0));
+      if (newPoInvoiceNumber.trim()) fd.append('invoice_number', newPoInvoiceNumber.trim());
+      if (newPoNotes.trim()) fd.append('notes', newPoNotes.trim());
+      if (newPoInvoiceFile) fd.append('invoice_file', newPoInvoiceFile);
+      fd.append('items', JSON.stringify(validItems));
+
+      const res = await stock.createPurchaseOrder(fd);
+      setNewPoOpen(false);
+      setNewPoSupplierId('');
+      setNewPoInvoiceNumber('');
+      setNewPoNotes('');
+      setNewPoInvoiceFile(null);
+      setNewPoItems([{ ingredient_id: '', expected_quantity: '' }]);
+      setFeedback({ type: 'success', message: res.data?.message || 'Orden de Compra creada.' });
+      fetchPurchaseOrders();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.response?.data?.message || 'Error al crear la Orden de Compra.' });
+    } finally {
+      setNewPoSubmitting(false);
+    }
+  };
+
+  const handleViewInvoice = async (po) => {
+    if (!po?.has_invoice) return;
+    setInvoiceOpeningId(po.id);
+    try {
+      const res = await stock.getPurchaseOrderInvoice(po.id);
+      const blob = res.data;
+      const url = window.URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      setFeedback({ type: 'error', message: 'No se pudo cargar la factura adjunta.' });
+    } finally {
+      setInvoiceOpeningId(null);
+    }
+  };
+
+  const handleUploadInvoiceSubmit = async (e) => {
+    e?.preventDefault?.();
+    if (!invoiceModalPo || !invoiceUploadFile) return;
+    setInvoiceUploading(true);
+    setFeedback(null);
+    try {
+      const fd = new FormData();
+      fd.append('invoice_file', invoiceUploadFile);
+      if (invoiceUploadNumber.trim()) {
+        fd.append('invoice_number', invoiceUploadNumber.trim());
+      }
+      const res = await stock.uploadPurchaseOrderInvoice(invoiceModalPo.id, fd);
+      setInvoiceModalPo(null);
+      setInvoiceUploadFile(null);
+      setInvoiceUploadNumber('');
+      setFeedback({ type: 'success', message: res.data?.message || 'Factura cargada correctamente.' });
+      fetchPurchaseOrders();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.response?.data?.message || 'Error al subir el archivo de factura.' });
+    } finally {
+      setInvoiceUploading(false);
+    }
+  };
 
   const handleSubmitReception = async () => {
     if (!selectedPo) return;
 
     const allChecked = QUALITY_CHECKS.every((c) => receptionChecklist[c.key]);
     if (!allChecked) {
-      setFeedback({ type: 'error', message: 'Todos los controles del checklist sanitario deben ser verificados.' });
+      setFeedback({ type: 'error', message: 'Todos los controles del checklist sanitario BPM deben ser verificados.' });
       return;
     }
 
     if (!receptionZone) {
       setFeedback({ type: 'error', message: 'Selecciona la zona de bodega de destino.' });
-      return;
-    }
-
-    if (isReceptionTempOutOfRange && !receptionTempNotes.trim()) {
-      setFeedback({ type: 'error', message: 'La temperatura supera los 4°C en producto refrigerado. Ingrese la justificación técnica obligatoria.' });
       return;
     }
 
@@ -444,8 +624,6 @@ export default function MicroStock({ user }) {
       const payload = {
         purchase_order_code: selectedPo.code,
         storage_zone: receptionZone,
-        temperature: parseFloat(receptionTemp) || null,
-        temperature_notes: receptionTempNotes?.trim() || null,
         quality_checklist: receptionChecklist,
         items: receptionItems.map((it) => ({
           ingredient_id: it.ingredient_id,
@@ -455,6 +633,7 @@ export default function MicroStock({ user }) {
           gross_weight: it.gross_weight ? parseFloat(it.gross_weight) : null,
           tare_weight: it.tare_weight ? parseFloat(it.tare_weight) : null,
           batch_code: it.batch_code?.trim() || null,
+          supplier_batch_code: it.supplier_batch_code?.trim() || null,
         })),
       };
 
@@ -494,15 +673,34 @@ export default function MicroStock({ user }) {
     }
   };
 
-  const runPrint = () => {
+  const runPrint = async () => {
     if (!labelTarget) return;
+    const codeVal = String(labelTarget.qr_code_hash || labelTarget.batch_code || '');
+    const svgHtml = labelQrSvg || await QRCode.toString(codeVal, { type: 'svg', width: 120, margin: 1, errorCorrectionLevel: 'M' }).catch(() => '');
     const w = window.open('', '_blank', 'width=420,height=600');
     if (!w) return;
-    w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8" /><title>Etiqueta ${labelTarget.batch_code}</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:24px;color:#0f172a}.card{border:2px solid #0f172a;border-radius:16px;padding:16px}.row{display:flex;align-items:center;gap:16px}.code{font-family:monospace;font-weight:700}.muted{color:#64748b;font-size:12px;text-transform:uppercase;letter-spacing:.12em}hr{border:none;border-top:1px solid #cbd5e1;margin:12px 0}</style></head><body><div class="card"><div class="row">${qrSvg(labelTarget.qr_code_hash || labelTarget.batch_code, 120)}<div><p class="muted">Lote</p><p class="code">${labelTarget.batch_code}</p><p class="muted">Insumo</p><p>${labelTarget.ingredient?.name || '-'}</p></div></div><hr /><p class="muted">Vence</p><p>${formatHumanDate(labelTarget.expiration_date)}</p><p class="muted">Proveedor</p><p>${labelTarget.supplier_name || '-'}</p><p class="muted">Zona</p><p>${labelTarget.storage_zone || '-'}</p></div></body></html>`);
+    w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8" /><title>Etiqueta ${labelTarget.batch_code}</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:24px;color:#0f172a}.card{border:2px solid #0f172a;border-radius:16px;padding:16px}.row{display:flex;align-items:center;gap:16px}.code{font-family:monospace;font-weight:700}.muted{color:#64748b;font-size:12px;text-transform:uppercase;letter-spacing:.12em}hr{border:none;border-top:1px solid #cbd5e1;margin:12px 0}</style></head><body><div class="card"><div class="row">${svgHtml}<div><p class="muted">Lote</p><p class="code">${labelTarget.batch_code}</p><p class="muted">Insumo</p><p>${labelTarget.ingredient?.name || '-'}</p></div></div><hr /><p class="muted">Vence</p><p>${formatHumanDate(labelTarget.expiration_date)}</p><p class="muted">Proveedor</p><p>${labelTarget.supplier_name || '-'}</p><p class="muted">Zona</p><p>${labelTarget.storage_zone || '-'}</p><p class="muted">Código QR</p><p class="code" style="font-size:11px">${codeVal}</p></div></body></html>`);
     w.document.close();
     w.focus();
     w.print();
   };
+
+  const filteredPurchaseOrders = useMemo(() => {
+    return (purchaseOrders || []).filter((po) => {
+      const matchSearch =
+        !poSearch.trim() ||
+        po.code?.toLowerCase().includes(poSearch.toLowerCase()) ||
+        po.supplier_name?.toLowerCase().includes(poSearch.toLowerCase()) ||
+        po.invoice_number?.toLowerCase().includes(poSearch.toLowerCase());
+      const matchStatus =
+        poFilterStatus === 'all'
+          ? true
+          : poFilterStatus === 'pending'
+            ? po.status === 'pending' || po.status === 'partial'
+            : po.status === poFilterStatus;
+      return matchSearch && matchStatus;
+    });
+  }, [purchaseOrders, poSearch, poFilterStatus]);
 
   if (loadError) {
     return (
@@ -522,47 +720,31 @@ export default function MicroStock({ user }) {
 
   if (!canView) {
     return (
-      <div className="flex items-center justify-center h-full bg-cream">
-        <div className="text-center">
-          <div className="mb-4 text-slate-700"><AppIcon name="lock-fill" size={48} /></div>
-          <h2 className="text-xl font-bold text-slate-900">Acceso Denegado</h2>
-          <p className="text-sm text-slate-500 mt-2">No tienes permisos para acceder a Inventario & Stock</p>
-          <p className="text-xs text-slate-400 mt-4">Rol: {user?.role_label}</p>
+      <div className="flex items-center justify-center h-full bg-mm-bg">
+        <div className="text-center p-8 bg-mm-surface rounded-2xl border border-mm-border max-w-md mx-4">
+          <div className="mb-4 text-mm-dark-surface"><AppIcon name="lock-fill" size={48} /></div>
+          <h2 className="text-xl font-bold text-mm-text">Acceso Denegado</h2>
+          <p className="text-sm text-mm-text-muted mt-2">No tienes permisos para acceder a Inventario & Stock</p>
+          <p className="text-xs text-mm-text-muted mt-4">Rol: {user?.role_label}</p>
         </div>
       </div>
     );
   }
 
-  const filteredPurchaseOrders = useMemo(() => {
-    return (purchaseOrders || []).filter((po) => {
-      const matchSearch =
-        !poSearch.trim() ||
-        po.code?.toLowerCase().includes(poSearch.toLowerCase()) ||
-        po.supplier_name?.toLowerCase().includes(poSearch.toLowerCase());
-      const matchStatus =
-        poFilterStatus === 'all'
-          ? true
-          : poFilterStatus === 'pending'
-            ? po.status === 'pending' || po.status === 'partial'
-            : po.status === poFilterStatus;
-      return matchSearch && matchStatus;
-    });
-  }, [purchaseOrders, poSearch, poFilterStatus]);
-
   const totalAlerts = (summary?.warning ?? 0) + (summary?.critical ?? 0);
 
   return (
-    <div className="space-y-3 md:space-y-4 animate-fade-in">
+    <div className="space-y-4 animate-fade-in">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-mm-text tracking-tight">
             {view === 'reportes'
               ? 'Reportes de Bodega'
               : view === 'entradas'
                 ? 'Entradas de Proveedores'
                 : 'Inventario & Stock'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500">
+          <p className="text-xs sm:text-sm text-mm-text-muted">
             {view === 'reportes'
               ? 'Auditoría plana de movimientos de bodega: entradas, mermas y salidas'
               : view === 'entradas'
@@ -571,28 +753,38 @@ export default function MicroStock({ user }) {
           </p>
         </div>
         <div className="self-start sm:self-auto shrink-0">
-          <TechBadge label={canWrite ? 'CONTROL DE STOCK BODEGA' : 'SOLO LECTURA'} color={canWrite ? 'lime' : 'slate'} />
+          <TechBadge label={canWrite ? 'CONTROL DE STOCK BODEGA' : 'SOLO LECTURA'} color={canWrite ? 'plum' : 'slate'} />
         </div>
       </div>
 
       {feedback?.type === 'error' && (
-        <div className="rounded-2xl px-4 py-3 text-sm bg-red-50 border border-red-200 text-red-700 flex items-center gap-2">
-          <AppIcon name="exclamation-octagon"  aria-hidden="true" />
-          {feedback.message}
+        <div className="rounded-xl px-4 py-3 text-sm bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+          <AppIcon name="exclamation-octagon" className="shrink-0" aria-hidden="true" />
+          <span>{feedback.message}</span>
         </div>
       )}
       {feedback?.type === 'success' && (
-        <div className="rounded-2xl px-4 py-3 text-sm bg-lime-50 border border-lime-300 text-lime-900 flex items-center gap-2">
-          <AppIcon name="check2-circle"  aria-hidden="true" />
-          {feedback.message}
+        <div className="rounded-xl px-4 py-3 text-sm bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center gap-2">
+          <AppIcon name="check2-circle" className="text-emerald-600 shrink-0" aria-hidden="true" />
+          <span>{feedback.message}</span>
         </div>
       )}
 
       {view === 'resumen' && (
-        <div className="space-y-4 md:space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 md:gap-4">
-            <FreshCard title="Ocupación de Bodega" value={`${summary?.occupancy ?? 0}%`} subtitle={`${summary?.total_quantity ?? 0} de ${summary?.capacity ?? 0} kg·L`} icon="box-seam" color="slate" />
-            <FreshCard title="Valor Total Inventario" value={formatCOP(summary?.total_inventory_value || 0)} subtitle="Capital activo en bodega (COP)" icon="cash-coin" color="lime" />
+        <div className="space-y-4 md:space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <FreshCard
+              title="Zonas y Stock por Unidad"
+              value={`${summary?.available_batches ?? 0} lotes`}
+              subtitle={
+                (summary?.unit_breakdown || []).length > 0
+                  ? `${summary?.active_zones_count ?? 0} zonas · ${summary.unit_breakdown.map((u) => `${u.quantity} ${u.unit}`).join(' · ')}`
+                  : `${summary?.active_zones_count ?? 0} zonas activas`
+              }
+              icon="box-seam"
+              color="slate"
+            />
+            <FreshCard title="Valor Total Inventario" value={formatCOP(summary?.total_inventory_value || 0)} subtitle="Capital activo en bodega (COP)" icon="cash-coin" color="plum" />
             <FreshCard title="Lotes en Riesgo" value={totalAlerts} subtitle={`${summary?.critical ?? 0} vencidos · ${summary?.warning ?? 0} por vencer`} icon="exclamation-triangle" color="terracotta" />
             <FreshCard title="Quiebre & Reposición" value={(summary?.rupture?.length ?? 0) + (summary?.low_stock?.length ?? 0)} subtitle={`${summary?.rupture?.length ?? 0} quiebres · ${summary?.low_stock?.length ?? 0} bajos`} icon="slash-circle" color="slate" />
           </div>
@@ -609,98 +801,122 @@ export default function MicroStock({ user }) {
             defaultExpandAll={false}
           />
 
-          <div className="bg-white/80 rounded-3xl border border-slate-200 p-5">
+          <div className="bg-mm-surface rounded-xl border border-mm-border p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <h3 className="font-bold text-slate-900">Capacidad de Almacenamiento</h3>
-              <span className="text-xs font-semibold text-slate-500">
+              <div>
+                <h3 className="font-bold text-mm-text">Stock por Zona y Unidad de Medida</h3>
+                <p className="text-[11px] text-mm-text-muted">Desglose independiente sin mezclar kilogramos, litros ni unidades de empaque.</p>
+              </div>
+              <span className="text-xs font-semibold text-mm-text-muted tabular-nums">
                 Antigüedad media {summary?.avg_age_days ?? 0} días · Frescura {summary?.freshness_index ?? 0}%
               </span>
             </div>
-            <div className="h-4 rounded-full bg-slate-100 overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all ${(summary?.occupancy ?? 0) >= 90 ? 'bg-red-500' : (summary?.occupancy ?? 0) >= 75 ? 'bg-terracotta-500' : 'bg-lime-400'}`}
-                style={{ width: `${Math.min(summary?.occupancy ?? 0, 100)}%` }}
-              />
-            </div>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mt-5">
+            {(summary?.unit_breakdown || []).length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-4">
+                {summary.unit_breakdown.map((u) => (
+                  <span key={u.unit} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-mm-dark-surface text-white text-xs num-clean font-semibold">
+                    {u.quantity} {u.unit}
+                    <span className="text-white/60 font-sans font-normal">({u.batches} lotes)</span>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mt-3">
               {(summary?.zones || []).map((z) => (
-                <div key={z.zone} className="bg-cream rounded-2xl border border-slate-200 p-3">
-                  <p className="text-[10px] uppercase tracking-[0.15em] text-slate-500">Zona {z.zone}</p>
-                  <p className="text-lg font-bold text-slate-900">{z.quantity}</p>
-                  <p className="text-[11px] text-slate-400">{z.batches} lotes</p>
+                <div key={z.zone} className="bg-mm-bg rounded-xl border border-mm-border p-3">
+                  <p className="text-[10px] uppercase tracking-[0.15em] text-mm-text-muted font-semibold">Zona {z.zone}</p>
+                  <p className="text-sm font-bold text-mm-text mt-1 tabular-nums">
+                    {(z.units || []).length > 0
+                      ? z.units.map((u) => `${u.quantity} ${u.unit}`).join(' · ')
+                      : 'Sin saldo'}
+                  </p>
+                  <p className="text-[11px] text-mm-text-muted mt-0.5 tabular-nums">{z.batches} lotes activos</p>
                 </div>
               ))}
               {(!summary?.zones || summary.zones.length === 0) && (
-                <p className="text-sm text-slate-400 col-span-full">Sin zonas con stock registrado.</p>
+                <p className="text-sm text-mm-text-muted col-span-full">Sin zonas con stock registrado.</p>
               )}
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-white/80 rounded-3xl border border-slate-200 p-5">
-              <h3 className="font-bold text-slate-900 mb-3">Insumos Más Usados</h3>
+            <div className="bg-mm-surface rounded-xl border border-mm-border p-5">
+              <h3 className="font-bold text-mm-text mb-3">Insumos Más Usados</h3>
               <div className="space-y-2">
                 {(summary?.top_ingredients || []).map((ing) => (
-                  <div key={ing.name} className="flex items-center justify-between bg-cream rounded-2xl px-4 py-2">
-                    <div>
-                      <p className="text-sm font-semibold text-slate-800">{ing.name}</p>
-                      <p className="text-[11px] text-slate-400">{ing.usage_count} recetas</p>
+                  <div key={ing.name} className="flex items-center justify-between gap-3 bg-mm-bg rounded-xl border border-mm-border/70 px-4 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-mm-text truncate">{ing.name}</p>
+                      <p className="text-[11px] text-mm-text-muted tabular-nums">{ing.usage_count} recetas</p>
                     </div>
-                    <span className="text-sm font-bold text-slate-900">{ing.demand} {ing.unit}</span>
+                    <span className="text-sm font-bold text-mm-text shrink-0 tabular-nums">{ing.demand} {ing.unit}</span>
                   </div>
                 ))}
                 {(!summary?.top_ingredients || summary.top_ingredients.length === 0) && (
-                  <p className="text-sm text-slate-400">Sin recetas asociadas.</p>
+                  <p className="text-sm text-mm-text-muted">Sin recetas asociadas.</p>
                 )}
               </div>
             </div>
 
-            <div className="bg-white/80 rounded-3xl border border-slate-200 p-5">
-              <h3 className="font-bold text-slate-900 mb-3">Alertas de Quiebre & Reposición</h3>
+            <div className="bg-mm-surface rounded-xl border border-mm-border p-5">
+              <h3 className="font-bold text-mm-text mb-3">Alertas de Quiebre & Reposición</h3>
               <div className="space-y-2">
                 {[...(summary?.rupture || []), ...(summary?.low_stock || [])].map((ing) => (
-                  <div key={ing.id} className="flex items-center justify-between bg-cream rounded-2xl px-4 py-2">
-                    <div className="flex items-center gap-2">
+                  <div key={ing.id} className="flex items-center justify-between gap-3 bg-mm-bg rounded-xl border border-mm-border/70 px-4 py-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
                       <StatusBadge status={ing.status} />
-                      <span className="text-sm font-semibold text-slate-800">{ing.name}</span>
+                      <span className="text-sm font-semibold text-mm-text truncate">{ing.name}</span>
                     </div>
-                    <span className="text-sm text-slate-600">{ing.available} / mín {ing.min_stock} {ing.unit}</span>
+                    <span className="text-sm text-mm-text-secondary shrink-0 tabular-nums">{ing.available} / mín {ing.min_stock} {ing.unit}</span>
                   </div>
                 ))}
                 {(summary?.rupture?.length ?? 0) + (summary?.low_stock?.length ?? 0) === 0 && (
-                  <p className="text-sm text-slate-400">Sin alertas de reposición.</p>
+                  <p className="text-sm text-mm-text-muted">Sin alertas de reposición.</p>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 md:gap-4">
-            <FreshCard title="Índice de Rotación" value={`${summary?.rotation_index ?? 0}%`} subtitle="Consumo sobre stock recibido" icon="arrow-repeat" color="cream" />
-            <FreshCard title="Índice de Frescura" value={`${summary?.freshness_index ?? 0}%`} subtitle="Lotes óptimos sobre total" icon="shield-check" color="lime" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <FreshCard title="Índice de Rotación" value={`${summary?.rotation_index ?? 0}%`} subtitle="Consumo sobre stock recibido" icon="arrow-repeat" color="slate" />
+            <FreshCard title="Índice de Frescura" value={`${summary?.freshness_index ?? 0}%`} subtitle="Lotes óptimos sobre total" icon="shield-check" color="plum" />
             <FreshCard title="Lotes en Cuarentena" value={summary?.quarantined ?? 0} subtitle="Bloqueados por calidad" icon="shield-exclamation" color="terracotta" />
           </div>
         </div>
       )}
 
       {view === 'entradas' && !selectedPo && (
-        <div className="space-y-4 md:space-y-6">
-          <div className="bg-gradient-to-r from-slate-900 to-slate-800 rounded-3xl p-5 md:p-6 text-white border border-slate-700 shadow-sm">
+        <div className="space-y-4 md:space-y-5">
+          <div className="bg-mm-dark-surface rounded-2xl p-5 md:p-6 text-white border border-mm-sidebar-mid">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-lime-400/20 text-lime-400 text-xs font-semibold">
-                  <AppIcon name="box-arrow-in-down"  /> Recepción por Excepción (ASN / OC)
+              <div className="space-y-1 min-w-0">
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/10 text-emerald-200 text-xs font-semibold border border-white/10">
+                  <AppIcon name="box-arrow-in-down" /> Recepción por Excepción (ASN / OC)
                 </div>
                 <h2 className="text-xl md:text-2xl font-bold">Muelle de Recepción de Mercancía</h2>
-                <p className="text-xs md:text-sm text-slate-300 max-w-2xl">
+                <p className="text-xs md:text-sm text-slate-200/85 max-w-2xl">
                   Cruce automático contra la Orden de Compra precargada. Selecciona la orden que ingresa al muelle; el sistema despliega el manifiesto esperado y el operario únicamente registra el conteo físico real y controla mermas.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedback(null);
+                      setNewPoOpen(true);
+                    }}
+                    className="px-4 py-2 rounded-lg text-xs font-bold bg-mm-primary hover:bg-mm-primary-hover text-white flex items-center gap-1.5 transition-colors cursor-pointer btn-press"
+                  >
+                    <AppIcon name="plus-lg" size={14} />
+                    Nueva Orden de Compra / Subir Factura
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={fetchPurchaseOrders}
                   disabled={poLoading}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 border border-white/10 text-white flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/20 border border-white/15 text-white flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <AppIcon name="arrow-repeat" size={14} className={poLoading ? 'animate-spin' : ''} />
                   Actualizar Manifiestos
@@ -709,31 +925,31 @@ export default function MicroStock({ user }) {
             </div>
           </div>
 
-          <div className="bg-white/90 rounded-2xl border border-slate-200 p-3 md:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xs">
-            <div className="relative flex-1 max-w-md">
-              <AppIcon name="search" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"  />
+          <div className="bg-mm-surface rounded-xl border border-mm-border p-3 md:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md min-w-0">
+              <AppIcon name="search" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-mm-text-muted text-xs" />
               <input
                 type="text"
                 value={poSearch}
                 onChange={(e) => setPoSearch(e.target.value)}
                 placeholder="Buscar por código (OC-...) o nombre de proveedor..."
-                className="w-full pl-9 pr-4 py-2 text-xs md:text-sm rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-lime-400 outline-none"
+                className="w-full pl-9 pr-4 py-2 text-xs md:text-sm rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
               />
             </div>
-            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl self-start sm:self-auto text-xs">
+            <div className="flex flex-wrap items-center gap-1 bg-mm-bg border border-mm-border p-1 rounded-lg self-start sm:self-auto text-xs">
               {[
                 { id: 'all', label: 'Todas' },
                 { id: 'pending', label: 'Pendientes / Muelle' },
-                { id: 'completed', label: 'Completadas' },
+                { id: 'received', label: 'Recibidas' },
               ].map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setPoFilterStatus(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg font-semibold transition-all ${
+                  className={`px-3 py-1.5 rounded-md font-semibold transition-all cursor-pointer ${
                     poFilterStatus === tab.id
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800'
+                      ? 'bg-mm-primary text-white'
+                      : 'text-mm-text-secondary hover:text-mm-text'
                   }`}
                 >
                   {tab.label}
@@ -743,40 +959,40 @@ export default function MicroStock({ user }) {
           </div>
 
           {poLoading && purchaseOrders.length === 0 ? (
-            <div className="text-center py-12 text-slate-400">
-              <AppIcon name="arrow-repeat" className="animate-spin text-3xl mb-2 block"  />
+            <div className="text-center py-12 text-mm-text-muted">
+              <AppIcon name="arrow-repeat" className="animate-spin text-3xl mb-2 block" />
               Cargando manifiestos de órdenes de compra...
             </div>
           ) : filteredPurchaseOrders.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center text-slate-500">
-              <AppIcon name="inbox" className="text-4xl text-slate-300 mb-2 block"  />
-              <p className="font-semibold text-slate-700">No se encontraron órdenes de compra esperadas.</p>
-              <p className="text-xs text-slate-400 mt-1">Verifica los filtros aplicados o sincroniza los manifiestos de proveedores.</p>
+            <div className="bg-mm-surface rounded-xl border border-mm-border p-8 text-center text-mm-text-muted">
+              <AppIcon name="inbox" className="text-4xl text-slate-300 mb-2 block" />
+              <p className="font-semibold text-mm-text-secondary">No se encontraron órdenes de compra esperadas.</p>
+              <p className="text-xs text-mm-text-muted mt-1">Verifica los filtros aplicados o sincroniza los manifiestos de proveedores.</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredPurchaseOrders.map((po) => {
-                const isCompleted = po.status === 'completed';
+                const isCompleted = po.status === 'received';
                 const isPartial = po.status === 'partial';
                 return (
                   <div
                     key={po.id}
-                    className={`bg-white rounded-3xl border transition-all p-5 flex flex-col justify-between shadow-xs card-hover ${
-                      isCompleted ? 'border-emerald-200 bg-emerald-50/20' : 'border-slate-200 hover:border-lime-400'
+                    className={`bg-mm-surface rounded-xl border transition-all p-5 flex flex-col justify-between card-hover ${
+                      isCompleted ? 'border-emerald-200 bg-emerald-50/20' : 'border-mm-border hover:border-mm-primary/40'
                     }`}
                   >
-                    <div className="space-y-3">
+                    <div className="space-y-3 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 border border-slate-200">
+                        <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-mm-bg text-mm-text border border-mm-border">
                           {po.code}
                         </span>
                         <span
                           className={`text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full ${
                             isCompleted
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                               : isPartial
-                                ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                : 'bg-lime-100 text-lime-900 border border-lime-300'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : 'bg-mm-primary/10 text-mm-primary border border-mm-primary/25'
                           }`}
                         >
                           {isCompleted ? 'Recibido' : isPartial ? 'Parcial' : 'Esperado'}
@@ -784,48 +1000,82 @@ export default function MicroStock({ user }) {
                       </div>
 
                       <div>
-                        <h3 className="font-bold text-slate-900 text-base">{po.supplier_name}</h3>
-                        <p className="text-xs text-slate-400 flex items-center gap-1.5 mt-0.5">
-                          <AppIcon name="calendar3"  />
-                          Fecha esperada: <strong className="text-slate-600">{po.expected_date_human || po.expected_date}</strong>
+                        <h3 className="font-bold text-mm-text text-base truncate">{po.supplier_name}</h3>
+                        <p className="text-xs text-mm-text-muted flex items-center gap-1.5 mt-0.5">
+                          <AppIcon name="calendar3" />
+                          Fecha esperada: <strong className="text-mm-text-secondary tabular-nums">{po.expected_date_human || po.expected_date}</strong>
                         </p>
+                        {po.invoice_number && (
+                          <p className="text-[11px] font-mono text-mm-text-secondary mt-1 flex items-center gap-1">
+                            <AppIcon name="receipt" size={12} className="text-mm-text-muted" />
+                            Factura: <strong>{po.invoice_number}</strong>
+                          </p>
+                        )}
                       </div>
 
-                      <div className="bg-slate-50 rounded-2xl p-3 border border-slate-100 space-y-1.5">
-                        <p className="text-[10px] uppercase font-bold tracking-wider text-slate-400">
+                      <div className="bg-mm-bg rounded-xl p-3 border border-mm-border/80 space-y-1.5">
+                        <p className="text-[10px] uppercase font-bold tracking-wider text-mm-text-muted">
                           Manifiesto ASN ({po.items?.length || 0} insumos)
                         </p>
                         <div className="space-y-1">
                           {(po.items || []).slice(0, 3).map((it) => (
-                            <div key={it.id} className="flex justify-between text-xs text-slate-600">
-                              <span className="truncate pr-2">{it.ingredient_name}</span>
-                              <span className="font-semibold text-slate-800 whitespace-nowrap">
+                            <div key={it.id} className="flex justify-between gap-2 text-xs text-mm-text-secondary">
+                              <span className="truncate">{it.ingredient_name}</span>
+                              <span className="font-semibold text-mm-text whitespace-nowrap tabular-nums">
                                 {it.expected_quantity} {it.unit}
                               </span>
                             </div>
                           ))}
                           {(po.items?.length || 0) > 3 && (
-                            <p className="text-[10px] text-slate-400 italic text-right">+ {(po.items.length - 3)} más...</p>
+                            <p className="text-[10px] text-mm-text-muted italic text-right">+ {(po.items.length - 3)} más...</p>
                           )}
                         </div>
                       </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {po.has_invoice && (
+                          <button
+                            type="button"
+                            onClick={() => handleViewInvoice(po)}
+                            disabled={invoiceOpeningId === po.id}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <AppIcon name="file-earmark-text" size={12} />
+                            {invoiceOpeningId === po.id ? 'Abriendo...' : 'Ver Factura'}
+                          </button>
+                        )}
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInvoiceModalPo(po);
+                              setInvoiceUploadNumber(po.invoice_number || '');
+                              setInvoiceUploadFile(null);
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-mm-bg hover:bg-slate-100 text-mm-text-secondary border border-mm-border flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <AppIcon name="receipt" size={12} />
+                            {po.has_invoice ? 'Cambiar Factura' : 'Subir Factura'}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+                    <div className="pt-4 mt-4 border-t border-mm-border flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <p className="text-[10px] uppercase tracking-wider text-slate-400">Valor Esperado</p>
-                        <p className="text-sm font-bold text-slate-900">{formatCOP(po.total_expected_value || 0)}</p>
+                        <p className="text-[10px] uppercase tracking-wider text-mm-text-muted">Valor Esperado</p>
+                        <p className="text-sm font-bold text-mm-text tabular-nums">{formatCOP(po.total_expected_value || 0)}</p>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleSelectPo(po)}
-                        className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all btn-press ${
+                        className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer btn-press ${
                           isCompleted
-                            ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                            : 'bg-lime-400 hover:bg-lime-500 text-slate-900 shadow-xs active:scale-95'
+                            ? 'bg-mm-surface border border-mm-border text-mm-text-secondary hover:bg-mm-bg'
+                            : 'bg-mm-primary hover:bg-mm-primary-hover text-white'
                         }`}
                       >
-                        <AppIcon name="truck" className="text-xs"  />
+                        <AppIcon name="truck" className="text-xs" />
                         {isCompleted ? 'Reabrir / Revisar' : 'Descargar en Muelle'}
                       </button>
                     </div>
@@ -838,54 +1088,84 @@ export default function MicroStock({ user }) {
       )}
 
       {view === 'entradas' && selectedPo && (
-        <div className="space-y-4 md:space-y-6">
-          <div className="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 shadow-xs">
+        <div className="space-y-4 md:space-y-5">
+          <div className="bg-mm-surface rounded-xl border border-mm-border p-4 md:p-5">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => { setSelectedPo(null); setFeedback(null); }}
-                  className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors shrink-0"
+                  className="w-9 h-9 rounded-lg bg-mm-bg border border-mm-border hover:bg-slate-100 text-mm-text-secondary flex items-center justify-center transition-colors shrink-0 cursor-pointer"
                   title="Volver a lista de órdenes"
                 >
-                  <AppIcon name="arrow-left" className="text-sm"  />
+                  <AppIcon name="arrow-left" className="text-sm" />
                 </button>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-bold px-2 py-0.5 rounded bg-slate-900 text-white">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-bold px-2.5 py-0.5 rounded-md bg-mm-dark-surface text-white">
                       {selectedPo.code}
                     </span>
-                    <h2 className="text-lg md:text-xl font-bold text-slate-900">
+                    <h2 className="text-lg md:text-xl font-bold text-mm-text truncate">
                       {selectedPo.supplier_name}
                     </h2>
+                    {selectedPo.invoice_number && (
+                      <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-mm-bg border border-mm-border text-mm-text-secondary">
+                        Factura: {selectedPo.invoice_number}
+                      </span>
+                    )}
                   </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-mm-text-muted mt-0.5 tabular-nums">
                     Cruce por Excepción ASN · Arribo programado: <strong>{selectedPo.expected_date_human || selectedPo.expected_date}</strong> · {receptionItems.length} insumos esperados
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 self-end md:self-auto">
+              <div className="flex flex-wrap items-center gap-2 self-end md:self-auto shrink-0">
+                {selectedPo.has_invoice && (
+                  <button
+                    type="button"
+                    onClick={() => handleViewInvoice(selectedPo)}
+                    disabled={invoiceOpeningId === selectedPo.id}
+                    className="px-3.5 py-2 rounded-lg text-xs font-bold bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <AppIcon name="file-earmark-text" size={14} />
+                    {invoiceOpeningId === selectedPo.id ? 'Abriendo...' : 'Ver Factura'}
+                  </button>
+                )}
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInvoiceModalPo(selectedPo);
+                      setInvoiceUploadNumber(selectedPo.invoice_number || '');
+                      setInvoiceUploadFile(null);
+                    }}
+                    className="px-3.5 py-2 rounded-lg text-xs font-bold bg-mm-surface hover:bg-mm-bg text-mm-text-secondary border border-mm-border flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <AppIcon name="receipt" size={14} />
+                    {selectedPo.has_invoice ? 'Cambiar Factura' : 'Subir Factura'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={setAllItemsExact}
-                  className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 flex items-center gap-1.5 transition-colors"
+                  className="px-3.5 py-2 rounded-lg text-xs font-bold bg-mm-primary/10 hover:bg-mm-primary/15 text-mm-primary border border-mm-primary/25 flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <AppIcon name="check2-all" className="text-sm text-lime-600"  />
+                  <AppIcon name="check2-all" className="text-sm text-mm-primary" />
                   Marcar Todos 100% Conformes
                 </button>
               </div>
             </div>
           </div>
 
-          <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="bg-mm-surface rounded-xl border border-mm-border overflow-hidden">
+            <div className="px-5 py-4 border-b border-mm-border flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-slate-900 text-sm md:text-base flex items-center gap-2">
-                  <AppIcon name="clipboard2-check" className="text-lime-600"  />
+                <h3 className="font-bold text-mm-text text-sm md:text-base flex items-center gap-2">
+                  <AppIcon name="clipboard2-check" className="text-mm-primary" />
                   Conteo Físico Real en Muelle vs Manifiesto ASN
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-mm-text-muted">
                   Digita la cantidad real recibida o el pesaje neto (Bruto − Tara). Las diferencias y mermas se calculan en vivo.
                 </p>
               </div>
@@ -893,7 +1173,7 @@ export default function MicroStock({ user }) {
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs md:text-sm">
-                <thead className="bg-slate-50/80 text-[10px] uppercase font-bold tracking-wider text-slate-500 border-b border-slate-200">
+                <thead className="bg-mm-bg text-[10px] uppercase font-bold tracking-wider text-mm-text-muted border-b border-mm-border">
                   <tr>
                     <th className="py-3 px-4">Insumo</th>
                     <th className="py-3 px-4">Esperado (ASN)</th>
@@ -904,38 +1184,53 @@ export default function MicroStock({ user }) {
                     <th className="py-3 px-4">Desvío / Merma</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-mm-border/70">
                   {receptionCalculations.itemsSummary.map((item, idx) => {
                     const isVarWeight = item.is_variable_weight;
                     const hasDiff = item.diff !== 0;
                     const isLoss = item.diff < 0;
 
                     return (
-                      <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
+                      <tr key={item.id} className="hover:bg-mm-bg/60 transition-colors">
                         <td className="py-3 px-4">
-                          <p className="font-bold text-slate-900">{item.ingredient_name}</p>
-                          <span className="text-[10px] text-slate-400">Unidad: {item.unit}</span>
+                          <p className="font-bold text-mm-text">{item.ingredient_name}</p>
+                          <span className="text-[10px] text-mm-text-muted">Unidad: {item.unit}</span>
                           {isVarWeight && (
-                            <span className="ml-2 inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">
-                              <AppIcon name="speedometer2"  /> Cárnico / Balanza
+                            <span className="ml-2 inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                              <AppIcon name="speedometer2" /> Cárnico / Balanza
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 font-mono font-semibold text-slate-700">
+                        <td className="py-3 px-4 num-clean font-semibold text-mm-text-secondary">
                           {item.expected} {item.unit}
-                          <span className="block text-[11px] text-slate-400 font-sans">
+                          <span className="block text-[11px] text-mm-text-muted">
                             {formatCOP(item.expectedVal)}
                           </span>
                         </td>
-                        <td className="py-3 px-4 font-mono text-slate-600">
+                        <td className="py-3 px-4 num-clean text-mm-text-secondary">
                           {formatCOP(item.cost_per_unit)}
                         </td>
                         <td className="py-3 px-4">
                           {isVarWeight ? (
-                            <div className="space-y-1.5 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                            <div className="space-y-1.5 bg-mm-bg p-2.5 rounded-lg border border-mm-border">
+                              <div>
+                                <label className="text-[10px] uppercase font-bold text-mm-text-muted block mb-0.5">Estándar de Tara</label>
+                                <select
+                                  value={item.tare_standard_id || 'manual'}
+                                  onChange={(e) => updateReceptionItem(idx, 'tare_standard_id', e.target.value)}
+                                  className="w-full px-2 py-1 text-[11px] rounded-lg border border-mm-border bg-mm-surface font-medium text-mm-text-secondary focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
+                                >
+                                  {tareStandards.map((ts) => (
+                                    <option key={ts.id} value={String(ts.id)}>
+                                      {ts.name} ({Number(ts.weight_kg).toFixed(3)} kg)
+                                    </option>
+                                  ))}
+                                  <option value="manual">Tara manual / personalizada</option>
+                                </select>
+                              </div>
                               <div className="grid grid-cols-2 gap-2">
                                 <div>
-                                  <label className="text-[10px] uppercase font-bold text-slate-500 block mb-0.5">Peso Bruto</label>
+                                  <label className="text-[10px] uppercase font-bold text-mm-text-muted block mb-0.5">Peso Bruto</label>
                                   <input
                                     type="number"
                                     step="0.01"
@@ -943,11 +1238,11 @@ export default function MicroStock({ user }) {
                                     value={item.gross_weight || ''}
                                     onChange={(e) => updateReceptionItem(idx, 'gross_weight', e.target.value)}
                                     placeholder="0.00"
-                                    className="w-full px-2.5 py-1 text-xs rounded-lg border border-slate-200 bg-white font-mono focus:ring-1 focus:ring-lime-400 outline-none"
+                                    className="w-full px-2.5 py-1 text-xs rounded-lg border border-mm-border bg-mm-surface num-clean font-semibold focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
                                   />
                                 </div>
                                 <div>
-                                  <label className="text-[10px] uppercase font-bold text-slate-500 block mb-0.5">Tara (Carreta/Caja)</label>
+                                  <label className="text-[10px] uppercase font-bold text-mm-text-muted block mb-0.5">Tara (kg)</label>
                                   <input
                                     type="number"
                                     step="0.01"
@@ -955,13 +1250,13 @@ export default function MicroStock({ user }) {
                                     value={item.tare_weight || ''}
                                     onChange={(e) => updateReceptionItem(idx, 'tare_weight', e.target.value)}
                                     placeholder="0.00"
-                                    className="w-full px-2.5 py-1 text-xs rounded-lg border border-slate-200 bg-white font-mono focus:ring-1 focus:ring-lime-400 outline-none"
+                                    className="w-full px-2.5 py-1 text-xs rounded-lg border border-mm-border bg-mm-surface num-clean font-semibold focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
                                   />
                                 </div>
                               </div>
-                              <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200">
-                                <span className="text-[10px] text-slate-500 font-medium">Peso Neto Ingresado:</span>
-                                <span className="font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                              <div className="flex items-center justify-between text-xs pt-1 border-t border-mm-border">
+                                <span className="text-[10px] text-mm-text-muted font-medium">Peso Neto Ingresado:</span>
+                                <span className="num-clean font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
                                   {item.received} {item.unit}
                                 </span>
                               </div>
@@ -974,14 +1269,14 @@ export default function MicroStock({ user }) {
                                 min="0"
                                 value={item.received_quantity}
                                 onChange={(e) => updateReceptionItem(idx, 'received_quantity', e.target.value)}
-                                className="w-28 px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white font-mono font-bold text-slate-900 focus:ring-2 focus:ring-lime-400 outline-none"
+                                className="w-28 px-3 py-1.5 text-xs rounded-lg border border-mm-border bg-mm-surface num-clean font-bold text-mm-text focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
                               />
-                              <span className="text-xs text-slate-500">{item.unit}</span>
+                              <span className="text-xs text-mm-text-muted">{item.unit}</span>
                               <button
                                 type="button"
                                 onClick={() => setItemExact(idx)}
                                 title="Restablecer al 100% esperado"
-                                className="px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors"
+                                className="px-2 py-1 rounded-md text-[10px] font-bold bg-mm-bg border border-mm-border hover:bg-mm-surface-hover text-mm-text-secondary transition-colors cursor-pointer"
                               >
                                 = 100%
                               </button>
@@ -993,16 +1288,23 @@ export default function MicroStock({ user }) {
                             type="date"
                             value={item.expiration_date}
                             onChange={(e) => updateReceptionItem(idx, 'expiration_date', e.target.value)}
-                            className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-lime-400 outline-none"
+                            className="px-2.5 py-1.5 text-xs rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
                           />
                         </td>
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-4 space-y-1.5">
                           <input
                             type="text"
                             value={item.batch_code}
                             onChange={(e) => updateReceptionItem(idx, 'batch_code', e.target.value)}
                             placeholder={`LOT-${selectedPo.code}-${item.ingredient_id}`}
-                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-lime-400 outline-none"
+                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={item.supplier_batch_code || ''}
+                            onChange={(e) => updateReceptionItem(idx, 'supplier_batch_code', e.target.value)}
+                            placeholder="Lote Proveedor (opcional)"
+                            className="w-full px-2.5 py-1 text-[11px] font-mono rounded-lg border border-mm-border bg-mm-bg focus:bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
                           />
                         </td>
                         <td className="py-3 px-4">
@@ -1016,7 +1318,7 @@ export default function MicroStock({ user }) {
                                 <AppIcon name="exclamation-triangle-fill" className="text-rose-500"  />
                                 Merma: {item.diff} {item.unit}
                               </span>
-                              <span className="block text-[10px] font-mono font-bold text-rose-600">
+                              <span className="block text-[10px] num-clean font-bold text-rose-600">
                                 - {formatCOP(Math.abs(item.diffVal))}
                               </span>
                             </div>
@@ -1026,7 +1328,7 @@ export default function MicroStock({ user }) {
                                 <AppIcon name="arrow-up-circle-fill" className="text-sky-500"  />
                                 Sobrante: +{item.diff} {item.unit}
                               </span>
-                              <span className="block text-[10px] font-mono font-bold text-sky-700">
+                              <span className="block text-[10px] num-clean font-bold text-sky-700">
                                 + {formatCOP(item.diffVal)}
                               </span>
                             </div>
@@ -1040,88 +1342,48 @@ export default function MicroStock({ user }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between">
-                <label className="text-xs uppercase font-bold tracking-wider text-slate-600 flex items-center gap-1.5">
-                  <AppIcon name="thermometer-half" className="text-rose-500 text-sm"  />
-                  Temperatura en Muelle (°C)
-                </label>
-                {isReceptionTempOutOfRange && (
-                  <span className="text-[10px] font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full animate-pulse">
-                    &gt; 4°C Desvío Crítico
-                  </span>
-                )}
-              </div>
-              <div className="relative">
-                <input
-                  type="number"
-                  step="0.1"
-                  value={receptionTemp}
-                  onChange={(e) => setReceptionTemp(e.target.value)}
-                  className={`w-full px-4 py-2 text-sm rounded-xl border outline-none font-mono ${
-                    isReceptionTempOutOfRange
-                      ? 'border-rose-400 bg-rose-50/50 text-rose-900 focus:ring-2 focus:ring-rose-400'
-                      : 'border-slate-200 bg-white focus:ring-2 focus:ring-lime-400'
-                  }`}
-                />
-                <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold">°C</span>
-              </div>
-              {isReceptionTempOutOfRange && (
-                <div className="space-y-1 text-xs">
-                  <label className="font-bold text-rose-700 block">Justificación Técnica Obligatoria:</label>
-                  <textarea
-                    rows={2}
-                    value={receptionTempNotes}
-                    onChange={(e) => setReceptionTempNotes(e.target.value)}
-                    placeholder="Explicación del desvío térmico y medidas adoptadas..."
-                    className="w-full p-2.5 rounded-xl border border-rose-300 text-xs bg-rose-50/30 focus:ring-2 focus:ring-rose-400 outline-none"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3 shadow-xs">
-              <label className="text-xs uppercase font-bold tracking-wider text-slate-600 flex items-center gap-1.5">
-                <AppIcon name="geo-alt-fill" className="text-lime-600 text-sm"  />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-mm-surface rounded-xl border border-mm-border p-5 space-y-3">
+              <label className="text-xs uppercase font-bold tracking-wider text-mm-text-secondary flex items-center gap-1.5">
+                <AppIcon name="geo-alt-fill" className="text-mm-primary text-sm" />
                 Zona de Almacenamiento
               </label>
               <select
                 value={receptionZone}
                 onChange={(e) => setReceptionZone(e.target.value)}
-                className="w-full px-4 py-2.5 text-sm rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-lime-400 outline-none font-semibold text-slate-800"
+                className="w-full px-4 py-2.5 text-sm rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none font-semibold text-mm-text"
               >
                 {ZONES.map((zone) => (
                   <option key={zone} value={zone}>Zona {zone}</option>
                 ))}
               </select>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-mm-text-muted">
                 Ubicación física designada para el ingreso de los lotes generados.
               </p>
             </div>
 
-            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between">
-                <label className="text-xs uppercase font-bold tracking-wider text-slate-600 flex items-center gap-1.5">
-                  <AppIcon name="shield-check" className="text-emerald-600 text-sm"  />
+            <div className="bg-mm-surface rounded-xl border border-mm-border p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs uppercase font-bold tracking-wider text-mm-text-secondary flex items-center gap-1.5">
+                  <AppIcon name="shield-check" className="text-emerald-600 text-sm" />
                   Control Sanitario (BPM)
                 </label>
                 <button
                   type="button"
-                  onClick={() => setReceptionChecklist({ temperature: true, packaging: true, labeling: true, sanitary_registry: true })}
-                  className="text-[10px] font-bold text-lime-700 hover:text-lime-800"
+                  onClick={() => setReceptionChecklist({ packaging: true, labeling: true, sanitary_registry: true })}
+                  className="text-[11px] font-bold text-mm-primary hover:text-mm-primary-hover cursor-pointer"
                 >
                   Aprobar Todo
                 </button>
               </div>
               <div className="space-y-1.5">
                 {QUALITY_CHECKS.map((check) => (
-                  <label key={check.key} className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <label key={check.key} className="flex items-start gap-2 text-xs text-mm-text-secondary cursor-pointer">
                     <input
                       type="checkbox"
                       checked={!!receptionChecklist[check.key]}
                       onChange={(e) => setReceptionChecklist((prev) => ({ ...prev, [check.key]: e.target.checked }))}
-                      className="w-4 h-4 mt-0.5 accent-lime-500 rounded shrink-0"
+                      className="w-4 h-4 mt-0.5 accent-mm-primary rounded shrink-0"
                     />
                     <span>{check.label}</span>
                   </label>
@@ -1130,35 +1392,35 @@ export default function MicroStock({ user }) {
             </div>
           </div>
 
-          <div className="bg-slate-900 rounded-3xl p-5 md:p-6 text-white border border-slate-800 shadow-md">
+          <div className="bg-mm-dark-surface rounded-2xl p-5 md:p-6 text-white border border-mm-sidebar-mid">
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 lg:gap-8 divide-y sm:divide-y-0 sm:divide-x divide-white/10">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 lg:gap-8 divide-y sm:divide-y-0 sm:divide-x divide-white/15">
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-white/50">Valor Esperado ASN</p>
-                  <p className="text-lg md:text-xl font-bold font-mono">{formatCOP(receptionCalculations.totalExpectedValue)}</p>
-                  <p className="text-[11px] text-white/40">{receptionCalculations.itemsSummary.length} insumos contratados</p>
+                  <p className="text-[10px] uppercase tracking-wider text-white/60">Valor Esperado ASN</p>
+                  <p className="text-lg md:text-xl font-bold num-clean">{formatCOP(receptionCalculations.totalExpectedValue)}</p>
+                  <p className="text-[11px] text-white/55">{receptionCalculations.itemsSummary.length} insumos contratados</p>
                 </div>
                 <div className="pt-2 sm:pt-0 sm:pl-4">
-                  <p className="text-[10px] uppercase tracking-wider text-white/50">Valor Físico en Muelle</p>
-                  <p className="text-lg md:text-xl font-bold font-mono text-lime-400">{formatCOP(receptionCalculations.totalReceivedValue)}</p>
-                  <p className="text-[11px] text-white/40">Liquidación real pesada</p>
+                  <p className="text-[10px] uppercase tracking-wider text-white/60">Valor Físico en Muelle</p>
+                  <p className="text-lg md:text-xl font-bold num-clean text-emerald-300">{formatCOP(receptionCalculations.totalReceivedValue)}</p>
+                  <p className="text-[11px] text-white/55">Liquidación real pesada</p>
                 </div>
                 <div className="pt-2 sm:pt-0 sm:pl-4">
-                  <p className="text-[10px] uppercase tracking-wider text-white/50">Desvío / Merma Neta</p>
-                  <p className={`text-lg md:text-xl font-bold font-mono ${receptionCalculations.totalLossValue > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                  <p className="text-[10px] uppercase tracking-wider text-white/60">Desvío / Merma Neta</p>
+                  <p className={`text-lg md:text-xl font-bold num-clean ${receptionCalculations.totalLossValue > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
                     {receptionCalculations.totalLossValue > 0 ? `- ${formatCOP(receptionCalculations.totalLossValue)}` : '$0 COP'}
                   </p>
-                  <p className="text-[11px] text-white/40">
+                  <p className="text-[11px] text-white/55">
                     {receptionCalculations.totalLossValue > 0 ? 'Pérdida registrada por merma' : 'Entrega 100% conforme'}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 self-stretch lg:self-auto justify-end">
+              <div className="flex flex-wrap items-center gap-3 self-stretch lg:self-auto justify-end">
                 <button
                   type="button"
                   onClick={() => setSelectedPo(null)}
-                  className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-white transition-colors"
+                  className="px-4 py-2.5 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/15 border border-white/15 text-white transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -1166,16 +1428,16 @@ export default function MicroStock({ user }) {
                   type="button"
                   onClick={handleSubmitReception}
                   disabled={receptionSubmitting}
-                  className="px-6 py-3 rounded-2xl text-xs md:text-sm font-bold bg-lime-400 hover:bg-lime-500 text-slate-900 flex items-center justify-center gap-2 transition-all shadow-md active:scale-95 disabled:opacity-50"
+                  className="px-6 py-3 rounded-lg text-xs md:text-sm font-bold bg-mm-primary hover:bg-mm-primary-hover text-white flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
                 >
                   {receptionSubmitting ? (
                     <>
-                      <AppIcon name="arrow-repeat" className="animate-spin"  />
+                      <AppIcon name="arrow-repeat" className="animate-spin" />
                       Registrando Lotes en Bodega...
                     </>
                   ) : (
                     <>
-                      <AppIcon name="box-arrow-in-down"  />
+                      <AppIcon name="box-arrow-in-down" />
                       Confirmar Recepción por Excepción
                     </>
                   )}
@@ -1192,7 +1454,7 @@ export default function MicroStock({ user }) {
               <button
                 type="button"
                 onClick={() => { setReceptionResult(null); setSelectedPo(null); }}
-                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-lime-400 hover:bg-lime-500 text-slate-900 transition-all"
+                className="px-5 py-2.5 rounded-lg text-xs font-bold bg-mm-primary hover:bg-mm-primary-hover text-white transition-all cursor-pointer"
               >
                 Finalizar y Volver a Órdenes
               </button>
@@ -1200,28 +1462,28 @@ export default function MicroStock({ user }) {
           >
             {receptionResult && (
               <div className="space-y-4">
-                <div className="bg-lime-50 border border-lime-300 rounded-2xl p-4 text-slate-900">
-                  <div className="flex items-center gap-2 font-bold text-lime-900">
-                    <AppIcon name="check-circle-fill" className="text-lime-600 text-lg"  />
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-emerald-950">
+                  <div className="flex items-center gap-2 font-bold text-emerald-900">
+                    <AppIcon name="check-circle-fill" className="text-emerald-600 text-lg shrink-0" />
                     <span>{receptionResult.message}</span>
                   </div>
-                  <p className="text-xs text-lime-800 mt-1">
-                    Estado de la Orden: <strong>{receptionResult.status === 'completed' ? 'Completada / Cerrada' : 'Parcial (con mermas)'}</strong> · Lotes creados: <strong>{receptionResult.batches_created_count}</strong>
+                  <p className="text-xs text-emerald-800 mt-1 tabular-nums">
+                    Estado de la Orden: <strong>{receptionResult.status === 'received' ? 'Recibida / Cerrada' : 'Parcial (con mermas)'}</strong> · Lotes creados: <strong>{receptionResult.batches_created_count}</strong>
                   </p>
                 </div>
 
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Desglose de Desvíos & Mermas</h4>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-mm-text-muted mb-2">Desglose de Desvíos & Mermas</h4>
                   <div className="space-y-2 max-h-56 overflow-y-auto">
                     {(receptionResult.deviations || []).map((dev, i) => (
-                      <div key={i} className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs">
-                        <div>
-                          <p className="font-bold text-slate-800">{dev.ingredient}</p>
-                          <p className="text-slate-500 font-mono text-[11px]">
-                            Lote: {dev.batch_code || 'N/A'} · Esperado: {dev.expected} {dev.unit} · Recibido: {dev.received} {dev.unit}
+                      <div key={i} className="flex items-center justify-between gap-3 bg-mm-bg border border-mm-border rounded-lg p-2.5 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-bold text-mm-text truncate">{dev.ingredient}</p>
+                          <p className="text-mm-text-muted num-clean text-[11px]">
+                            Lote: <span className="font-mono font-semibold text-mm-text-secondary">{dev.batch_code || 'N/A'}</span> · Esperado: {dev.expected} {dev.unit} · Recibido: {dev.received} {dev.unit}
                           </p>
                         </div>
-                        <div className="text-right">
+                        <div className="text-right shrink-0 num-clean">
                           {dev.difference === 0 ? (
                             <span className="text-emerald-700 font-bold">100% Conforme</span>
                           ) : dev.difference < 0 ? (
@@ -1240,9 +1502,9 @@ export default function MicroStock({ user }) {
                 </div>
 
                 {receptionResult.total_loss_value > 0 && (
-                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between text-xs text-rose-800">
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg flex items-center justify-between gap-2 text-xs text-rose-800">
                     <span className="font-bold">Total Pérdida por Mermas Físicas:</span>
-                    <span className="font-mono font-bold text-sm text-rose-700">
+                    <span className="num-clean font-bold text-sm text-rose-700">
                       {formatCOP(receptionResult.total_loss_value)}
                     </span>
                   </div>
@@ -1255,32 +1517,32 @@ export default function MicroStock({ user }) {
 
       {view === 'reportes' && (
         <div className="space-y-4">
-          <div className="bg-white/80 rounded-3xl border border-slate-200 p-4 md:p-5">
+          <div className="bg-mm-surface rounded-xl border border-mm-border p-4 md:p-5">
             <div className="flex flex-wrap items-end gap-3">
               <div>
-                <label className="text-xs uppercase tracking-wider text-slate-500 mb-1 block">Desde</label>
+                <label className="text-xs uppercase tracking-wider text-mm-text-muted mb-1 block">Desde</label>
                 <input
                   type="date"
                   value={reportFrom}
                   onChange={(e) => setReportFrom(e.target.value)}
-                  className="px-4 py-2.5 rounded-xl text-sm border border-slate-200 bg-white focus:ring-2 focus:ring-lime-400 outline-none"
+                  className="px-4 py-2 text-sm rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
                 />
               </div>
               <div>
-                <label className="text-xs uppercase tracking-wider text-slate-500 mb-1 block">Hasta</label>
+                <label className="text-xs uppercase tracking-wider text-mm-text-muted mb-1 block">Hasta</label>
                 <input
                   type="date"
                   value={reportTo}
                   onChange={(e) => setReportTo(e.target.value)}
-                  className="px-4 py-2.5 rounded-xl text-sm border border-slate-200 bg-white focus:ring-2 focus:ring-lime-400 outline-none"
+                  className="px-4 py-2 text-sm rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
                 />
               </div>
               <div>
-                <label className="text-xs uppercase tracking-wider text-slate-500 mb-1 block">Tipo de movimiento</label>
+                <label className="text-xs uppercase tracking-wider text-mm-text-muted mb-1 block">Tipo de movimiento</label>
                 <select
                   value={reportType}
                   onChange={(e) => setReportType(e.target.value)}
-                  className="px-4 py-2.5 rounded-xl text-sm border border-slate-200 bg-white focus:ring-2 focus:ring-lime-400 outline-none min-w-[180px]"
+                  className="px-4 py-2 text-sm rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none min-w-[180px]"
                 >
                   <option value="all">Todos</option>
                   <option value="entradas">Entradas</option>
@@ -1291,9 +1553,9 @@ export default function MicroStock({ user }) {
               <button
                 type="button"
                 onClick={() => exportMovementsExcel(movements)}
-                className="ml-auto inline-flex items-center gap-2 bg-lime-400 hover:bg-lime-500 text-slate-900 px-5 py-2.5 rounded-xl text-sm font-bold transition-all shadow-sm"
+                className="ml-auto inline-flex items-center gap-2 bg-mm-primary hover:bg-mm-primary-hover text-white px-5 py-2.5 rounded-lg text-sm font-bold transition-all cursor-pointer btn-press"
               >
-                <AppIcon name="file-earmark-excel"  aria-hidden="true" />
+                <AppIcon name="file-earmark-excel" aria-hidden="true" />
                 Exportar a Excel
               </button>
             </div>
@@ -1312,27 +1574,27 @@ export default function MicroStock({ user }) {
             data={movements}
             renderRow={(row) => (
               <>
-                <td className="px-4 py-3 text-sm text-slate-700">{formatHumanDate(row.occurred_at) || String(row.occurred_at || '').slice(0, 10)}</td>
+                <td className="px-4 py-3 text-sm text-mm-text-secondary tabular-nums">{formatHumanDate(row.occurred_at) || String(row.occurred_at || '').slice(0, 10)}</td>
                 <td className="px-4 py-3">
-                  <span className={`text-[11px] font-bold px-2 py-1 rounded-lg border ${
-                    row.type === 'entrada' ? 'bg-lime-50 border-lime-300 text-[#3F5600]'
-                      : row.type === 'merma' ? 'bg-rose-50 border-rose-300 text-rose-700'
-                        : 'bg-slate-100 border-slate-300 text-slate-700'
+                  <span className={`text-[11px] font-bold px-2 py-1 rounded-md border ${
+                    row.type === 'entrada' ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : row.type === 'merma' ? 'bg-rose-50 border-rose-200 text-rose-700'
+                        : 'bg-mm-bg border-mm-border text-mm-text-secondary'
                   }`}>
                     {movementTypeLabel(row.type)}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-sm font-mono font-semibold text-slate-900">{row.batch_code}</td>
-                <td className="px-4 py-3 text-sm text-slate-700">{row.ingredient}</td>
-                <td className="px-4 py-3 text-sm font-semibold text-slate-900">{row.quantity} {row.unit}</td>
-                <td className="px-4 py-3 text-sm text-slate-600">{row.reference || '—'}</td>
-                <td className="px-4 py-3 text-sm text-slate-500">{row.notes || '—'}</td>
+                <td className="px-4 py-3 text-sm font-mono font-semibold text-mm-text">{row.batch_code}</td>
+                <td className="px-4 py-3 text-sm text-mm-text-secondary">{row.ingredient}</td>
+                <td className="px-4 py-3 text-sm font-semibold text-mm-text tabular-nums">{row.quantity} {row.unit}</td>
+                <td className="px-4 py-3 text-sm text-mm-text-secondary">{row.reference || '—'}</td>
+                <td className="px-4 py-3 text-sm text-mm-text-muted">{row.notes || '—'}</td>
               </>
             )}
           />
 
           {movements.length === 0 && (
-            <p className="text-sm text-slate-400 text-center py-6">No hay movimientos en el rango seleccionado.</p>
+            <p className="text-sm text-mm-text-muted text-center py-6">No hay movimientos en el rango seleccionado.</p>
           )}
         </div>
       )}
@@ -1343,10 +1605,10 @@ export default function MicroStock({ user }) {
         title={blockTarget?.is_quarantined ? 'Liberar Lote Aislado' : 'Dar de Baja Lote (Registro de Merma)'}
         footer={
           <>
-            <button onClick={() => { setBlockTarget(null); setBlockReason(''); }} className="px-4 py-2 rounded-xl text-sm border border-slate-200 hover:bg-slate-50 transition-all">
+            <button onClick={() => { setBlockTarget(null); setBlockReason(''); }} className="px-4 py-2 rounded-lg text-sm border border-mm-border bg-mm-surface hover:bg-mm-bg text-mm-text-secondary transition-all cursor-pointer">
               Cancelar
             </button>
-            <button onClick={confirmBlock} className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${blockTarget?.is_quarantined ? 'bg-lime-400 hover:bg-lime-500 text-slate-900' : 'bg-rose-600 hover:bg-rose-700 text-white'}`}>
+            <button onClick={confirmBlock} className={`px-4 py-2 rounded-lg text-sm font-bold transition-all cursor-pointer ${blockTarget?.is_quarantined ? 'bg-mm-primary hover:bg-mm-primary-hover text-white' : 'bg-rose-600 hover:bg-rose-700 text-white'}`}>
               {blockTarget?.is_quarantined ? 'Liberar Lote' : 'Confirmar Baja (Merma)'}
             </button>
           </>
@@ -1354,25 +1616,25 @@ export default function MicroStock({ user }) {
       >
         {blockTarget && (
           <div className="space-y-3">
-            <div className="bg-cream rounded-2xl border border-slate-200 p-3 text-sm">
-              <p className="font-mono font-semibold text-slate-900">{blockTarget.batch_code}</p>
-              <p className="text-slate-500">{blockTarget.ingredient?.name} · {blockTarget.quantity} {blockTarget.ingredient?.unit}</p>
+            <div className="bg-mm-bg rounded-xl border border-mm-border p-3 text-sm">
+              <p className="font-mono font-semibold text-mm-text">{blockTarget.batch_code}</p>
+              <p className="text-mm-text-muted tabular-nums">{blockTarget.ingredient?.name} · {blockTarget.quantity} {blockTarget.ingredient?.unit}</p>
             </div>
             {blockTarget.is_quarantined ? (
-              <p className="text-sm text-slate-600">El lote quedará disponible nuevamente para despacho y procesos.</p>
+              <p className="text-sm text-mm-text-secondary">El lote quedará disponible nuevamente para despacho y procesos.</p>
             ) : (
               <>
-                <p className="text-sm text-slate-600">
+                <p className="text-sm text-mm-text-secondary">
                   Aislar este producto con vida útil vigente por daños físicos (ruptura de empaque, rotura de cadena de frío o contaminación).
                 </p>
                 <div>
-                  <label className="text-xs uppercase tracking-wider text-slate-500 mb-1 block">Motivo de Baja / Merma (Obligatorio)</label>
+                  <label className="text-xs uppercase tracking-wider text-mm-text-muted mb-1 block">Motivo de Baja / Merma (Obligatorio)</label>
                   <textarea
                     value={blockReason}
                     onChange={(e) => setBlockReason(e.target.value)}
                     rows={3}
                     placeholder="Ej: Empaque roto en estiba, pérdida de frío durante almacenamiento, etc."
-                    className="w-full px-4 py-2.5 rounded-xl text-sm border border-slate-200 bg-white focus:ring-2 focus:ring-rose-400 outline-none resize-none"
+                    className="w-full px-4 py-2.5 rounded-lg text-sm border border-mm-border bg-mm-surface focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none resize-none"
                   />
                 </div>
               </>
@@ -1387,44 +1649,301 @@ export default function MicroStock({ user }) {
         title="Etiqueta de Trazabilidad QR"
         footer={
           <>
-            <button onClick={() => setLabelTarget(null)} className="px-4 py-2 rounded-xl text-sm border border-slate-200 hover:bg-slate-50 transition-all">
+            <button onClick={() => setLabelTarget(null)} className="px-4 py-2 rounded-lg text-sm border border-mm-border bg-mm-surface hover:bg-mm-bg text-mm-text-secondary transition-all cursor-pointer">
               Cerrar
             </button>
-            <button onClick={runPrint} className="px-4 py-2 rounded-xl text-sm bg-slate-900 hover:bg-slate-800 text-white font-bold transition-all flex items-center gap-2">
-              <AppIcon name="printer"  aria-hidden="true" />
+            <button onClick={runPrint} className="px-4 py-2 rounded-lg text-sm bg-mm-primary hover:bg-mm-primary-hover text-white font-bold transition-all flex items-center gap-2 cursor-pointer">
+              <AppIcon name="printer" aria-hidden="true" />
               Imprimir
             </button>
           </>
         }
       >
         {labelTarget && (
-          <div className="border-2 border-slate-900 rounded-2xl p-4">
+          <div className="border border-mm-border rounded-xl p-4 bg-mm-bg/60">
             <div className="flex items-center gap-4">
               <QrPreview value={labelTarget.qr_code_hash || labelTarget.batch_code} />
-              <div className="space-y-2">
+              <div className="space-y-2 min-w-0">
                 <div>
-                  <p className="text-[10px] uppercase tracking-[0.15em] text-slate-500">Lote</p>
-                  <p className="font-mono font-bold text-slate-900">{labelTarget.batch_code}</p>
+                  <p className="text-[10px] uppercase tracking-[0.15em] text-mm-text-muted">Lote</p>
+                  <p className="font-mono font-bold text-mm-text break-all">{labelTarget.batch_code}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] uppercase tracking-[0.15em] text-slate-500">Insumo</p>
-                  <p className="text-sm text-slate-700">{labelTarget.ingredient?.name}</p>
+                  <p className="text-[10px] uppercase tracking-[0.15em] text-mm-text-muted">Insumo</p>
+                  <p className="text-sm text-mm-text-secondary">{labelTarget.ingredient?.name}</p>
                 </div>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3 mt-4 pt-3 border-t border-slate-200 text-sm">
+            <div className="grid grid-cols-2 gap-3 mt-4 pt-3 border-t border-mm-border text-sm">
               <div>
-                <p className="text-[10px] uppercase tracking-[0.15em] text-slate-500">Vence</p>
-                <p className="text-slate-700">{formatHumanDate(labelTarget.expiration_date)}</p>
+                <p className="text-[10px] uppercase tracking-[0.15em] text-mm-text-muted">Vence</p>
+                <p className="text-mm-text-secondary tabular-nums">{formatHumanDate(labelTarget.expiration_date)}</p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.15em] text-slate-500">Zona</p>
-                <p className="text-slate-700">{labelTarget.storage_zone || '-'}</p>
+                <p className="text-[10px] uppercase tracking-[0.15em] text-mm-text-muted">Zona</p>
+                <p className="text-mm-text-secondary">{labelTarget.storage_zone || '-'}</p>
               </div>
               <div className="col-span-2">
-                <p className="text-[10px] uppercase tracking-[0.15em] text-slate-500">Proveedor</p>
-                <p className="text-slate-700">{labelTarget.supplier_name || '-'}</p>
+                <p className="text-[10px] uppercase tracking-[0.15em] text-mm-text-muted">Proveedor</p>
+                <p className="text-mm-text-secondary">{labelTarget.supplier_name || '-'}</p>
               </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={newPoOpen}
+        onClose={() => { setNewPoOpen(false); setQuickSupOpen(false); }}
+        title="Nueva Orden de Compra / Subir Factura"
+        maxWidth="max-w-2xl"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => { setNewPoOpen(false); setQuickSupOpen(false); }}
+              className="px-4 py-2 rounded-lg text-xs font-semibold border border-mm-border bg-mm-surface hover:bg-mm-bg text-mm-text-secondary cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleCreatePurchaseOrder}
+              disabled={newPoSubmitting}
+              className="px-5 py-2.5 rounded-lg text-xs font-bold bg-mm-primary hover:bg-mm-primary-hover text-white disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+            >
+              <AppIcon name="save2" size={14} />
+              {newPoSubmitting ? 'Guardando Orden...' : 'Crear Orden de Compra'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary">Proveedor *</label>
+              <button
+                type="button"
+                onClick={() => setQuickSupOpen((v) => !v)}
+                className="text-xs font-bold text-mm-primary hover:text-mm-primary-hover hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <AppIcon name={quickSupOpen ? 'x-lg' : 'plus-circle'} size={12} />
+                {quickSupOpen ? 'Cerrar formulario proveedor' : 'Crear Proveedor Rápido'}
+              </button>
+            </div>
+
+            {quickSupOpen && (
+              <div className="p-3.5 rounded-xl bg-mm-bg border border-mm-border space-y-2.5 animate-slide-up">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-mm-text-secondary">Alta Rápida de Proveedor</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={quickSupName}
+                    onChange={(e) => setQuickSupName(e.target.value)}
+                    placeholder="Razón social / Nombre *"
+                    className="px-3 py-2 text-xs rounded-lg border border-mm-border bg-mm-surface outline-none focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary"
+                  />
+                  <input
+                    type="text"
+                    value={quickSupTaxId}
+                    onChange={(e) => setQuickSupTaxId(e.target.value)}
+                    placeholder="NIT / RUC (opcional)"
+                    className="px-3 py-2 text-xs rounded-lg border border-mm-border bg-mm-surface outline-none focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary"
+                  />
+                  <input
+                    type="text"
+                    value={quickSupPhone}
+                    onChange={(e) => setQuickSupPhone(e.target.value)}
+                    placeholder="Teléfono (opcional)"
+                    className="px-3 py-2 text-xs rounded-lg border border-mm-border bg-mm-surface outline-none focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary"
+                  />
+                  <input
+                    type="text"
+                    value={quickSupRegistry}
+                    onChange={(e) => setQuickSupRegistry(e.target.value)}
+                    placeholder="Registro Sanitario / INVIMA"
+                    className="px-3 py-2 text-xs rounded-lg border border-mm-border bg-mm-surface outline-none focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleCreateQuickSupplier}
+                    disabled={quickSupSubmitting}
+                    className="px-3.5 py-1.5 rounded-lg bg-mm-dark-surface hover:bg-mm-sidebar-mid text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                  >
+                    {quickSupSubmitting ? 'Guardando...' : 'Guardar y Seleccionar'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <select
+              value={newPoSupplierId}
+              onChange={(e) => setNewPoSupplierId(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
+            >
+              <option value="">Selecciona un proveedor...</option>
+              {suppliersList.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}{s.tax_id ? ` (${s.tax_id})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary mb-1 block">Fecha Esperada *</label>
+              <input
+                type="date"
+                value={newPoExpectedDate}
+                onChange={(e) => setNewPoExpectedDate(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary mb-1 block">N° Factura / Remisión</label>
+              <input
+                type="text"
+                value={newPoInvoiceNumber}
+                onChange={(e) => setNewPoInvoiceNumber(e.target.value)}
+                placeholder="Ej: FAC-004521"
+                className="w-full px-3.5 py-2 text-sm rounded-lg border border-mm-border bg-mm-surface font-mono focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary mb-1 block">
+              Adjuntar Factura / Manifiesto (PDF o Imagen, máx 10MB)
+            </label>
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png,.webp"
+              onChange={(e) => setNewPoInvoiceFile(e.target.files?.[0] || null)}
+              className="w-full text-xs text-mm-text-secondary file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-mm-dark-surface file:text-white hover:file:bg-mm-sidebar-mid border border-mm-border rounded-lg p-1.5 bg-mm-bg"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary">Insumos Esperados *</label>
+              <button
+                type="button"
+                onClick={() => setNewPoItems((prev) => [...prev, { ingredient_id: '', expected_quantity: '' }])}
+                className="text-xs font-bold text-mm-primary hover:text-mm-primary-hover hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <AppIcon name="plus-lg" size={12} /> Agregar Insumo
+              </button>
+            </div>
+            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              {newPoItems.map((row, i) => {
+                const chosenIng = ingredients.find((x) => String(x.id) === String(row.ingredient_id));
+                return (
+                  <div key={i} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <select
+                      value={row.ingredient_id}
+                      onChange={(e) => setNewPoItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, ingredient_id: e.target.value } : it)))}
+                      className="sm:col-span-7 px-3 py-2 text-xs rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
+                    >
+                      <option value="">Seleccionar artículo...</option>
+                      {ingredients.map((ing) => (
+                        <option key={ing.id} value={ing.id}>
+                          {ing.sku ? `[${ing.sku}] ` : ''}{ing.name} ({ing.unit})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="sm:col-span-4 relative">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={row.expected_quantity}
+                        onChange={(e) => setNewPoItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, expected_quantity: e.target.value } : it)))}
+                        placeholder="Cantidad"
+                        className="w-full pl-3 pr-12 py-2 text-xs rounded-lg border border-mm-border bg-mm-surface num-clean font-semibold focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
+                      />
+                      {chosenIng && (
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-mm-text-muted font-bold pointer-events-none">
+                          {chosenIng.unit}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setNewPoItems((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== i) : prev))}
+                      className="sm:col-span-1 text-mm-text-muted hover:text-rose-600 flex justify-center cursor-pointer"
+                      title="Quitar línea"
+                    >
+                      <AppIcon name="trash3" size={14} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary mb-1 block">Notas de Muelle (Opcional)</label>
+            <textarea
+              rows={2}
+              value={newPoNotes}
+              onChange={(e) => setNewPoNotes(e.target.value)}
+              placeholder="Indicaciones de descarga o transportadora..."
+              className="w-full px-3.5 py-2 text-xs rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={!!invoiceModalPo}
+        onClose={() => { setInvoiceModalPo(null); setInvoiceUploadFile(null); }}
+        title={`Factura de Compra · ${invoiceModalPo?.code || ''}`}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => { setInvoiceModalPo(null); setInvoiceUploadFile(null); }}
+              className="px-4 py-2 rounded-lg text-xs font-semibold border border-mm-border bg-mm-surface hover:bg-mm-bg text-mm-text-secondary cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleUploadInvoiceSubmit}
+              disabled={invoiceUploading || !invoiceUploadFile}
+              className="px-5 py-2 rounded-lg text-xs font-bold bg-mm-primary hover:bg-mm-primary-hover text-white disabled:opacity-50 cursor-pointer"
+            >
+              {invoiceUploading ? 'Subiendo...' : 'Guardar Factura Adjunta'}
+            </button>
+          </>
+        }
+      >
+        {invoiceModalPo && (
+          <div className="space-y-3">
+            <p className="text-xs text-mm-text-secondary">
+              Proveedor: <strong>{invoiceModalPo.supplier_name}</strong>
+            </p>
+            <div>
+              <label className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary mb-1 block">N° Factura</label>
+              <input
+                type="text"
+                value={invoiceUploadNumber}
+                onChange={(e) => setInvoiceUploadNumber(e.target.value)}
+                placeholder="Ej: FAC-009812"
+                className="w-full px-3.5 py-2 text-sm font-mono rounded-lg border border-mm-border bg-mm-surface focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary mb-1 block">Archivo (PDF, JPG, PNG o WEBP) *</label>
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,.webp"
+                onChange={(e) => setInvoiceUploadFile(e.target.files?.[0] || null)}
+                className="w-full text-xs text-mm-text-secondary file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-mm-dark-surface file:text-white hover:file:bg-mm-sidebar-mid border border-mm-border rounded-lg p-1.5 bg-mm-bg"
+              />
             </div>
           </div>
         )}

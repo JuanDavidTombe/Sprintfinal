@@ -16,6 +16,13 @@ class ModulePermissionMiddleware
             return response()->json(['error' => 'Unauthenticated.'], 401);
         }
 
+        if (! $user->canAccessSystem()) {
+            return response()->json([
+                'error' => '403 Forbidden: Account suspended or inactive',
+                'message' => 'Tu cuenta fue suspendida o inactivada por el Administrador.',
+            ], 403);
+        }
+
         $allowed = $mode === 'read'
             ? $user->hasReadModuleAccess($module)
             : $user->hasModuleAccess($module);

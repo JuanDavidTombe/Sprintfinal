@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Link, router } from 'expo-router';
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -13,9 +13,10 @@ import {
 
 import { AppButton } from '@/components/AppButton';
 import { Card } from '@/components/Card';
+import { ExecutiveGradient } from '@/components/ExecutiveGradient';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
-import { colors, radius, spacing } from '@/constants/theme';
+import { colors, executiveShadow, radius, spacing } from '@/constants/theme';
 import { useSession } from '@/context/AuthContext';
 import {
   getActiveApiBaseUrl,
@@ -24,12 +25,6 @@ import {
   setCustomApiBaseUrl,
 } from '@/services/api';
 import { getApiErrorMessage, getApiValidationErrors } from '@/utils/errors';
-
-const QUICK_PROFILES = [
-  { label: 'Conductor Frío', icon: 'bus-outline', email: 'conductor1@micromaster.com', pass: 'conductor123' },
-  { label: 'Operario Bodega', icon: 'cube-outline', email: 'logistica@micromaster.com', pass: 'logistica123' },
-  { label: 'Admin Planta', icon: 'shield-checkmark-outline', email: 'admin@micromaster.com', pass: 'admin123' },
-] as const;
 
 export default function LoginScreen() {
   const { signIn } = useSession();
@@ -106,16 +101,17 @@ export default function LoginScreen() {
         >
           <View style={styles.brandRow}>
             <View style={styles.logo}>
-              <Ionicons color={colors.onPrimary} name="snow" size={26} />
+              <ExecutiveGradient variant="bright" />
+              <Ionicons color={colors.onPrimary} name="cube" size={26} />
             </View>
             <View style={{ flex: 1 }}>
               <View style={styles.brandTitleRow}>
                 <Text style={styles.title}>MicroMaster</Text>
                 <View style={styles.ColdBadge}>
-                  <Text style={styles.ColdBadgeText}>BPM · FEFO ≤ 4°C</Text>
+                  <Text style={styles.ColdBadgeText}>BPM · FEFO B2B</Text>
                 </View>
               </View>
-              <Text style={styles.subtitle}>Terminal Móvil de Bodega Fría, Planta y Reparto B2B</Text>
+              <Text style={styles.subtitle}>Terminal Móvil de Bodega, Planta y Reparto B2B</Text>
             </View>
           </View>
 
@@ -153,43 +149,6 @@ export default function LoginScreen() {
               onChangeText={setPassword}
             />
 
-            <View style={styles.quickRoles}>
-              <Text style={styles.quickRolesLabel}>Perfiles de acceso rápido (1-Toque):</Text>
-              <View style={styles.quickRolesGrid}>
-                {QUICK_PROFILES.map((prof) => {
-                  const selected = email === prof.email;
-                  return (
-                    <Pressable
-                      key={prof.email}
-                      style={({ pressed }) => [
-                        styles.quickRoleChip,
-                        selected && styles.quickRoleChipSelected,
-                        pressed && { transform: [{ scale: 0.97 }] },
-                      ]}
-                      onPress={() => {
-                        setEmail(prof.email);
-                        setPassword(prof.pass);
-                        setFieldErrors({});
-                        setError(null);
-                      }}
-                    >
-                      <Ionicons
-                        color={selected ? colors.primary : colors.textMuted}
-                        name={prof.icon as any}
-                        size={14}
-                      />
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.quickRoleText, selected && { color: colors.primary }]}
-                      >
-                        {prof.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
             <AppButton
               icon="log-in-outline"
               loading={loading}
@@ -223,31 +182,23 @@ export default function LoginScreen() {
 
             {showServerConfig ? (
               <View style={styles.serverConfigBox}>
-                <Text style={styles.serverConfigTitle}>Ajustar IP del Servidor Local</Text>
-                
+                <Text style={styles.serverConfigTitle}>Configuración de Servidor API</Text>
+
                 <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                   <Pressable
                     style={styles.quickPresetChip}
                     onPress={() => {
-                      setServerUrl('http://10.10.34.110:8080/api');
+                      setServerUrl('http://10.0.2.2:8000/api');
                     }}
                   >
-                    <Text style={styles.quickPresetChipText}>📶 Wi-Fi (10.10.34.110)</Text>
-                  </Pressable>
-                  <Pressable
-                    style={styles.quickPresetChip}
-                    onPress={() => {
-                      setServerUrl('http://10.0.2.2:8080/api');
-                    }}
-                  >
-                    <Text style={styles.quickPresetChipText}>📱 Emulador (10.0.2.2)</Text>
+                    <Text style={styles.quickPresetChipText}>📱 Emulador (10.0.2.2:8000/api)</Text>
                   </Pressable>
                 </View>
 
                 <TextField
                   autoCapitalize="none"
                   label="URL de API Laravel"
-                  placeholder="http://10.10.34.110:8080/api"
+                  placeholder="http://10.0.2.2:8000/api"
                   value={serverUrl}
                   onChangeText={setServerUrl}
                 />
@@ -289,10 +240,9 @@ export default function LoginScreen() {
           </Card>
 
           <View style={styles.footer}>
-            <Text style={styles.footerText}>¿Nuevo operario en planta?</Text>
-            <Link href="/register" style={styles.link}>
-              Solicitar Alta RBAC
-            </Link>
+            <Text style={styles.footerText}>
+              Cuentas internas provisionadas por el Administrador de MicroMaster
+            </Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -315,12 +265,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   logo: {
-    width: 52,
-    height: 52,
+    width: 54,
+    height: 54,
     borderRadius: radius.md,
     backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.primaryPressed,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+    ...executiveShadow,
   },
   brandTitleRow: {
     flexDirection: 'row',
@@ -335,7 +292,7 @@ const styles = StyleSheet.create({
   },
   ColdBadge: {
     backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
+    borderColor: colors.primaryBorder,
     borderWidth: 1,
     borderRadius: radius.pill,
     paddingHorizontal: 8,
@@ -355,43 +312,6 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 16,
     fontWeight: '800',
-  },
-  quickRoles: {
-    gap: 6,
-  },
-  quickRolesLabel: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  quickRolesGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  quickRoleChip: {
-    width: '48.5%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
-    borderWidth: 1,
-  },
-  quickRoleChipSelected: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primarySoft,
-  },
-  quickRoleText: {
-    color: colors.text,
-    fontSize: 12,
-    fontWeight: '700',
-    flex: 1,
   },
   errorBox: {
     flexDirection: 'row',
@@ -425,7 +345,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   statusDotOk: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.success,
   },
   statusDotChecking: {
     backgroundColor: colors.warning,
@@ -435,12 +355,12 @@ const styles = StyleSheet.create({
   },
   serverInfoText: {
     flex: 1,
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 11,
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
   },
   serverConfigBox: {
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.background,
     padding: spacing.sm + 4,
     borderRadius: radius.sm,
     borderColor: colors.border,
@@ -448,15 +368,15 @@ const styles = StyleSheet.create({
     gap: spacing.xs + 2,
   },
   quickPresetChip: {
-    backgroundColor: colors.background,
-    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    borderColor: colors.borderStrong,
     borderWidth: 1,
     borderRadius: radius.pill,
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
   quickPresetChipText: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 11,
     fontWeight: '700',
   },
@@ -467,12 +387,13 @@ const styles = StyleSheet.create({
   },
   serverPingText: {
     fontSize: 11,
+    fontWeight: '600',
   },
   textSuccess: {
-    color: colors.primary,
+    color: colors.success,
   },
   textDanger: {
-    color: colors.danger,
+    color: colors.dangerDark,
   },
   serverActionRow: {
     flexDirection: 'row',
@@ -485,6 +406,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xs,
     backgroundColor: colors.primary,
+    borderTopWidth: 1,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 2,
+    borderBottomColor: '#1E3A8A',
     paddingVertical: 8,
     borderRadius: radius.sm,
   },
@@ -511,18 +436,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   footer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
     alignItems: 'center',
-    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
   },
   footerText: {
     color: colors.textMuted,
-    fontSize: 13,
-  },
-  link: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 12,
+    textAlign: 'center',
   },
 });

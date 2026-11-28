@@ -12,10 +12,19 @@ class PurchaseOrder extends Model
     // Llenado de CRUDs: campos permitidos para ordenes de compra de proveedores en la tabla purchase_orders
     protected $fillable = [
         'code',
+        'supplier_id',
         'supplier_name',
+        'invoice_number',
+        'invoice_file_path',
         'expected_date',
         'status',
+        'notes',
     ];
+
+    public function supplier()
+    {
+        return $this->belongsTo(Supplier::class);
+    }
 
     // Relaciones del modelo (hasMany): una orden de compra contiene varios insumos esperados
     public function items()

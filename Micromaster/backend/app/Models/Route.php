@@ -17,12 +17,14 @@ class Route extends Model
     protected $fillable = [
         'driver_id',
         'destination',
+        'delivery_zone',
         'origin_label',
         'origin_lat',
         'origin_lng',
         'route_code',
         'status',
         'scheduled_date',
+        'closed_at',
         'distance_km',
         'duration_min',
     ];
@@ -45,6 +47,7 @@ class Route extends Model
 
     protected $casts = [
         'scheduled_date' => 'date',
+        'closed_at' => 'datetime',
         'origin_lat' => 'decimal:8',
         'origin_lng' => 'decimal:8',
         'distance_km' => 'decimal:2',
@@ -58,17 +61,52 @@ class Route extends Model
         return $orders
             ->sortBy('id')
             ->values()
-            ->filter(fn($o) => $o->latitude !== null && $o->longitude !== null)
-            ->map(fn($o) => [
-                'order_id' => $o->id,
-                'client_name' => $o->client_name,
-                'destination' => $o->destination,
-                'latitude' => (float) $o->latitude,
-                'longitude' => (float) $o->longitude,
-                'status' => $o->status,
-                'payment_status' => $o->payment_status,
-                'amount' => (float) $o->amount,
-            ])
+            ->map(function ($o) {
+                $stop = [
+                    'order_id' => $o->id,
+                    'client_id' => $o->client_id,
+                    'client_name' => $o->client_name,
+                    'destination' => $o->destination,
+                    'delivery_zone' => $o->delivery_zone ?: ($this->delivery_zone ?: 'Centro'),
+                    'latitude' => $o->latitude !== null ? (float) $o->latitude : null,
+                    'longitude' => $o->longitude !== null ? (float) $o->longitude : null,
+                    'status' => $o->status,
+                    'payment_method' => $o->payment_method,
+                    'payment_status' => $o->payment_status,
+                    'amount' => (float) $o->amount,
+                ];
+
+                if ($o->relationLoaded('items')) {
+                    $stop['items'] = $o->items->map(fn ($item) => [
+                        'id' => $item->id,
+                        'ingredient_id' => $item->ingredient_id,
+                        'ingredient_name' => $item->ingredient?->name,
+                        'sku' => $item->ingredient?->sku,
+                        'unit' => $item->ingredient?->unit,
+                        'quantity_ordered' => (float) $item->quantity_ordered,
+                        'quantity_dispatched' => (float) $item->quantity_dispatched,
+                        'quantity_delivered' => (float) $item->quantity_delivered,
+                        'unit_price' => (float) $item->unit_price,
+                        'unit_cost_snapshot' => (float) $item->unit_cost_snapshot,
+                        'subtotal' => (float) $item->subtotal,
+                    ])->values()->all();
+                }
+
+                if ($o->relationLoaded('returns')) {
+                    $stop['returns'] = $o->returns->map(fn ($ret) => [
+                        'id' => $ret->id,
+                        'order_item_id' => $ret->order_item_id,
+                        'batch_id' => $ret->batch_id,
+                        'quantity_returned' => (float) $ret->quantity_returned,
+                        'reason' => $ret->reason,
+                        'disposition' => $ret->disposition,
+                        'refund_amount' => (float) $ret->refund_amount,
+                        'created_at' => $ret->created_at?->toIso8601String(),
+                    ])->values()->all();
+                }
+
+                return $stop;
+            })
             ->values()
             ->all();
     }

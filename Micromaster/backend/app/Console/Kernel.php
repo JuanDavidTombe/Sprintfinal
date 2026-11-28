@@ -11,6 +11,7 @@ class Kernel extends ConsoleKernel
 
     protected function schedule(Schedule $schedule): void
     {
+        $schedule->command('batches:lock-expired')->dailyAt('00:01');
     }
 
     protected function commands(): void

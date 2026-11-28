@@ -1,41 +1,43 @@
 import React from 'react';
 import AppIcon from './AppIcon';
 
-export default function FreshCard({ title, value, subtitle, actionLabel, icon, color = 'lime', className = '', onClick }) {
+export default function FreshCard({ title, value, subtitle, actionLabel, icon, color = 'plum', className = '', onClick }) {
   const colorMap = {
+    plum: {
+      surface: 'bg-mm-surface border-mm-border hover:border-mm-border-hover',
+      accentBar: 'bg-mm-primary',
+      valueText: 'text-mm-text',
+      badgeBg: 'bg-mm-primary-soft border-mm-primary-border text-mm-primary',
+    },
     lime: {
-      surface: 'bg-white border-slate-200/90 hover:border-slate-300',
-      accentBar: 'bg-[#4D6A00]',
-      valueText: 'text-slate-900',
-      iconColor: 'text-[#4D6A00]',
-      badgeBg: 'bg-lime-400/20 border-lime-500/30 text-[#3E5500]',
+      surface: 'bg-mm-surface border-mm-border hover:border-mm-border-hover',
+      accentBar: 'bg-mm-primary',
+      valueText: 'text-mm-text',
+      badgeBg: 'bg-mm-primary-soft border-mm-primary-border text-mm-primary',
     },
     terracotta: {
-      surface: 'bg-white border-rose-200/90 hover:border-rose-300',
-      accentBar: 'bg-rose-600',
+      surface: 'bg-mm-surface border-rose-200 hover:border-rose-300',
+      accentBar: 'bg-[#DC2626]',
       valueText: 'text-rose-700',
-      iconColor: 'text-rose-600',
       badgeBg: 'bg-rose-50 border-rose-200 text-rose-700',
     },
     slate: {
-      surface: 'bg-slate-900 border-slate-800 hover:border-slate-700',
-      accentBar: 'bg-lime-400',
+      surface: 'bg-mm-dark-surface border-mm-sidebar-mid hover:border-mm-sidebar-bot',
+      accentBar: 'bg-mm-primary-light',
       valueText: 'text-white',
-      iconColor: 'text-lime-400',
-      badgeBg: 'bg-white/10 border-white/15 text-lime-400',
+      badgeBg: 'bg-white/10 border-white/15 text-white',
     },
     cream: {
-      surface: 'bg-white border-slate-200/90 hover:border-slate-300',
+      surface: 'bg-mm-surface border-mm-border hover:border-mm-border-hover',
       accentBar: 'bg-slate-400',
-      valueText: 'text-slate-900',
-      iconColor: 'text-slate-600',
-      badgeBg: 'bg-slate-100 border-slate-200 text-slate-700',
+      valueText: 'text-mm-text',
+      badgeBg: 'bg-mm-bg border-mm-border text-mm-text-secondary',
     },
   };
 
-  const c = colorMap[color] || colorMap.lime;
+  const c = colorMap[color] || colorMap.plum;
   const isClickable = Boolean(onClick);
-  const isSlate = color === 'slate';
+  const isDark = color === 'slate';
 
   return (
     <div
@@ -43,41 +45,41 @@ export default function FreshCard({ title, value, subtitle, actionLabel, icon, c
       onKeyDown={isClickable ? (e) => (e.key === 'Enter' || e.key === ' ') && onClick(e) : undefined}
       role={isClickable ? 'button' : undefined}
       tabIndex={isClickable ? 0 : undefined}
-      className={`${c.surface} border rounded-2xl p-3.5 md:p-4 card-hover flex flex-col justify-between shadow-2xs select-none relative overflow-hidden transition-all ${
-        isClickable ? 'cursor-pointer hover:shadow-md active:scale-[0.99] ring-offset-1 focus:outline-none focus:ring-2 focus:ring-rose-500/40' : ''
+      className={`${c.surface} border rounded-xl p-3.5 card-hover flex flex-col justify-between select-none relative overflow-hidden transition-colors ${
+        isClickable ? 'cursor-pointer active:scale-[0.99] focus:outline-none focus:ring-2 focus:ring-mm-primary/30' : ''
       } ${className}`}
     >
-      <span className={`absolute left-0 top-3 bottom-3 w-1 rounded-r-full ${c.accentBar}`} />
+      <span className={`absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full ${c.accentBar}`} />
 
-      <div className="pl-2">
-        <div className="flex items-center justify-between gap-2 mb-1.5">
+      <div className="pl-2 min-w-0">
+        <div className="flex items-center justify-between gap-2 mb-1.5 min-w-0">
           <p
-            className={`text-[10px] md:text-[11px] uppercase tracking-[0.12em] font-bold truncate ${
-              isSlate ? 'text-white/60' : 'text-slate-500'
+            className={`text-[10px] md:text-[11px] uppercase tracking-[0.11em] font-bold truncate min-w-0 ${
+              isDark ? 'text-white/70' : 'text-mm-text-muted'
             }`}
             title={title}
           >
             {title}
           </p>
           {icon && (
-            <span className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${c.badgeBg}`}>
+            <span className={`w-6 h-6 rounded-md border flex items-center justify-center shrink-0 ${c.badgeBg}`}>
               <AppIcon name={icon} size={13} strokeWidth={2} />
             </span>
           )}
         </div>
 
         <p
-          className={`text-xl md:text-2xl font-extrabold truncate leading-tight tracking-tight font-mono tabular-data ${c.valueText}`}
+          className={`text-lg sm:text-xl font-bold break-words leading-tight tracking-tight num-clean ${c.valueText}`}
           title={String(value)}
         >
           {value}
         </p>
 
-        <div className="flex items-center justify-between gap-2 mt-1">
+        <div className="flex items-center justify-between gap-2 mt-1.5 min-w-0">
           {subtitle && (
             <p
-              className={`text-[11px] font-medium truncate ${
-                isSlate ? 'text-white/50' : 'text-slate-500'
+              className={`text-[11px] font-medium truncate min-w-0 ${
+                isDark ? 'text-white/65' : 'text-mm-text-muted'
               }`}
               title={subtitle}
             >
@@ -85,7 +87,7 @@ export default function FreshCard({ title, value, subtitle, actionLabel, icon, c
             </p>
           )}
           {actionLabel && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white shadow-xs shrink-0">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-mm-primary text-white shrink-0">
               {actionLabel}
               <AppIcon name="arrow-right" size={10} />
             </span>

@@ -9,7 +9,20 @@ class DeliveryIncident extends Model
     public const TYPE_CLIENT_NOT_FOUND = 'CLIENT_NOT_FOUND';
     public const TYPE_VEHICLE_BREAKDOWN = 'VEHICLE_BREAKDOWN';
     public const TYPE_WRONG_ADDRESS = 'WRONG_ADDRESS';
+    public const TYPE_SOS_ALERT = 'SOS_ALERT';
+    public const TYPE_DAMAGED_GOODS = 'DAMAGED_GOODS';
+    public const TYPE_CLIENT_REJECTED = 'CLIENT_REJECTED';
     public const TYPE_OTHER = 'OTHER';
+
+    public const TYPES = [
+        self::TYPE_CLIENT_NOT_FOUND,
+        self::TYPE_VEHICLE_BREAKDOWN,
+        self::TYPE_WRONG_ADDRESS,
+        self::TYPE_SOS_ALERT,
+        self::TYPE_DAMAGED_GOODS,
+        self::TYPE_CLIENT_REJECTED,
+        self::TYPE_OTHER,
+    ];
 
     public const STATUS_OPEN = 'OPEN';
     public const STATUS_RESOLVED = 'RESOLVED';
@@ -22,11 +35,16 @@ class DeliveryIncident extends Model
         'description',
         'status',
         'resolution',
+        'latitude',
+        'longitude',
+        'evidence_photo_url',
         'reported_at',
         'resolved_at',
     ];
 
     protected $casts = [
+        'latitude' => 'decimal:8',
+        'longitude' => 'decimal:8',
         'reported_at' => 'datetime',
         'resolved_at' => 'datetime',
     ];
@@ -39,6 +57,9 @@ class DeliveryIncident extends Model
             self::TYPE_CLIENT_NOT_FOUND => 'Cliente ausente',
             self::TYPE_VEHICLE_BREAKDOWN => 'Vehículo varado',
             self::TYPE_WRONG_ADDRESS => 'Dirección incorrecta',
+            self::TYPE_SOS_ALERT => 'Alerta S.O.S. Emergencia',
+            self::TYPE_DAMAGED_GOODS => 'Mercancía averiada',
+            self::TYPE_CLIENT_REJECTED => 'Rechazo del cliente',
             self::TYPE_OTHER => 'Otra novedad',
             default => ucfirst(str_replace('_', ' ', (string) $this->type)),
         };
@@ -52,8 +73,9 @@ class DeliveryIncident extends Model
     public function getSeverityAttribute(): string
     {
         return match ($this->type) {
-            self::TYPE_CLIENT_NOT_FOUND => 'critical',
-            self::TYPE_VEHICLE_BREAKDOWN => 'warning',
+            self::TYPE_SOS_ALERT => 'critical',
+            self::TYPE_CLIENT_NOT_FOUND, self::TYPE_CLIENT_REJECTED => 'critical',
+            self::TYPE_VEHICLE_BREAKDOWN, self::TYPE_DAMAGED_GOODS => 'warning',
             self::TYPE_WRONG_ADDRESS => 'attention',
             default => 'info',
         };
@@ -85,6 +107,9 @@ class DeliveryIncident extends Model
             'status' => $this->status,
             'status_label' => $this->status_label,
             'resolution' => $this->resolution,
+            'latitude' => $this->latitude !== null ? (float) $this->latitude : null,
+            'longitude' => $this->longitude !== null ? (float) $this->longitude : null,
+            'evidence_photo_url' => $this->evidence_photo_url,
             'reported_at' => $this->reported_at->toIso8601String(),
             'resolved_at' => $this->resolved_at?->toIso8601String(),
             'route_id' => $this->route_id,
@@ -93,12 +118,14 @@ class DeliveryIncident extends Model
             'route' => $this->route ? [
                 'id' => $this->route->id,
                 'route_code' => $this->route->route_code,
+                'delivery_zone' => $this->route->delivery_zone,
                 'status' => $this->route->status,
             ] : null,
             'order' => $this->order ? [
                 'id' => $this->order->id,
                 'client_name' => $this->order->client_name,
                 'destination' => $this->order->destination,
+                'delivery_zone' => $this->order->delivery_zone,
                 'amount' => (float) ($this->order->amount ?? 0),
                 'payment_method' => $this->order->payment_method,
                 'status' => $this->order->status,

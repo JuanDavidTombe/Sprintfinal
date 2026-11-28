@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, spacing } from '@/constants/theme';
+import { colors, softShadow, spacing } from '@/constants/theme';
 
 interface ScreenHeaderProps {
   title: string;
@@ -23,7 +23,7 @@ export function ScreenHeader({ title, subtitle, back = false, right }: ScreenHea
           onPress={() => router.back()}
           style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
         >
-          <Ionicons color={colors.primary} name="chevron-back" size={22} />
+          <Ionicons color={colors.executiveDeep} name="chevron-back" size={22} />
         </Pressable>
       ) : null}
       <View style={styles.texts}>
@@ -53,13 +53,15 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
+    ...softShadow,
   },
   backPressed: {
-    opacity: 0.7,
+    opacity: 0.78,
+    transform: [{ translateY: 1 }],
   },
   texts: {
     flex: 1,

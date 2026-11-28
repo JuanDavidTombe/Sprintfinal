@@ -1,7 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { deliveryService } from '@/services/delivery.service';
-import type { DeliveryOrder, IncidentType, PaymentMethod } from '@/types/models';
+import { isApiFailure } from '@/services/api';
+import { deliveryService, type DeliveryReturnInput } from '@/services/delivery.service';
+import type {
+  DeliveryOrder,
+  DeliveryOrderItem,
+  DeliveryRoute,
+  IncidentType,
+  PaymentMethod,
+} from '@/types/models';
+import { getApiErrorMessage } from '@/utils/errors';
 import { toNumber } from '@/utils/format';
 
 export type OutboxActionType =
@@ -45,170 +53,13 @@ const STORAGE_KEYS = {
   cashHistory: '@micromaster/offline/cash_history',
   outbox: '@micromaster/offline/outbox',
   sos: '@micromaster/offline/sos',
+  activeRoute: '@micromaster/offline/active_route',
+  ownerUserId: '@micromaster/offline/owner_user_id',
 };
-
-const SEED_ORDERS: DeliveryOrder[] = [
-  {
-    id: 101,
-    client_name: 'Distribuidora El Éxito',
-    destination: 'Av. Las Palmas #45-12, Sector Industrial',
-    latitude: 6.2088,
-    longitude: -75.5658,
-    status: 'assigned',
-    status_label: 'Asignado',
-    payment_method: 'cash',
-    payment_status: 'pending',
-    payment_status_label: 'Por cobrar',
-    amount: 350000,
-    original_amount: 350000,
-    route: { id: 1, route_code: 'RUTA-SUR-01' },
-    items: [
-      {
-        id: '101-1',
-        name: 'Aceite Vegetal Palma Real (Caja x 12 und)',
-        quantity: 3,
-        unit: 'Cajas',
-        unit_price: 60000,
-        total_price: 180000,
-      },
-      {
-        id: '101-2',
-        name: 'Arroz Graneado Especial (Bulto x 50 kg)',
-        quantity: 2,
-        unit: 'Bultos',
-        unit_price: 85000,
-        total_price: 170000,
-      },
-    ],
-  },
-  {
-    id: 102,
-    client_name: 'Supermercado Central La 14',
-    destination: 'Cra. 52 #28-40, Barrio San Benito',
-    latitude: 6.2518,
-    longitude: -75.5636,
-    status: 'assigned',
-    status_label: 'Asignado',
-    payment_method: 'cash',
-    payment_status: 'pending',
-    payment_status_label: 'Por cobrar',
-    amount: 620000,
-    original_amount: 620000,
-    route: { id: 1, route_code: 'RUTA-SUR-01' },
-    items: [
-      {
-        id: '102-1',
-        name: 'Pechuga de Pollo Deshuesada a Granel',
-        quantity: 20,
-        unit: 'Kg',
-        unit_price: 16000,
-        total_price: 320000,
-      },
-      {
-        id: '102-2',
-        name: 'Carne de Res - Bola Negra Seleccionada',
-        quantity: 10,
-        unit: 'Kg',
-        unit_price: 30000,
-        total_price: 300000,
-      },
-    ],
-  },
-  {
-    id: 103,
-    client_name: 'Panadería San José',
-    destination: 'Calle 10 #43E-10, El Poblado',
-    latitude: 6.2104,
-    longitude: -75.5714,
-    status: 'delivered',
-    status_label: 'Entregado',
-    payment_method: 'cash',
-    payment_status: 'completed',
-    payment_status_label: 'Cobrado',
-    amount: 180000,
-    original_amount: 180000,
-    route: { id: 1, route_code: 'RUTA-SUR-01' },
-    items: [
-      {
-        id: '103-1',
-        name: 'Harina de Trigo Fortificada Especial',
-        quantity: 2,
-        unit: 'Bultos',
-        unit_price: 90000,
-        total_price: 180000,
-      },
-    ],
-  },
-  {
-    id: 104,
-    client_name: 'Tiendas Don Lucho',
-    destination: 'Calle 44 #70-30, San Juan',
-    latitude: 6.2486,
-    longitude: -75.5921,
-    status: 'assigned',
-    status_label: 'Asignado',
-    payment_method: 'qr',
-    payment_status: 'pending',
-    payment_status_label: 'Transferencia pendiente',
-    amount: 245000,
-    original_amount: 245000,
-    route: { id: 1, route_code: 'RUTA-SUR-01' },
-    items: [
-      {
-        id: '104-1',
-        name: 'Paca Gaseosa Tropical Pet (12 x 1.5L)',
-        quantity: 5,
-        unit: 'Pacas',
-        unit_price: 25000,
-        total_price: 125000,
-      },
-      {
-        id: '104-2',
-        name: 'Caja Maní Especial Salado (24 und)',
-        quantity: 3,
-        unit: 'Cajas',
-        unit_price: 40000,
-        total_price: 120000,
-      },
-    ],
-  },
-  {
-    id: 105,
-    client_name: 'Minimarket Los Pinos',
-    destination: 'Diagonal 75B #2A-120, Belén',
-    latitude: 6.2241,
-    longitude: -75.6015,
-    status: 'assigned',
-    status_label: 'Asignado',
-    payment_method: 'cash',
-    payment_status: 'pending',
-    payment_status_label: 'Por cobrar',
-    amount: 410000,
-    original_amount: 410000,
-    route: { id: 1, route_code: 'RUTA-SUR-01' },
-    items: [
-      {
-        id: '105-1',
-        name: 'Salchichón Cervecero Tradicional',
-        quantity: 10,
-        unit: 'Cajas',
-        unit_price: 25000,
-        total_price: 250000,
-      },
-      {
-        id: '105-2',
-        name: 'Queso Costeño Pasteurizado Bloque',
-        quantity: 8,
-        unit: 'Kg',
-        unit_price: 20000,
-        total_price: 160000,
-      },
-    ],
-  },
-];
 
 type SyncListener = () => void;
 const listeners = new Set<SyncListener>();
+let syncInFlight: Promise<{ synced: number; failed: number }> | null = null;
 
 function notifyListeners() {
   listeners.forEach((listener) => {
@@ -219,34 +70,91 @@ function notifyListeners() {
   });
 }
 
-function ensureOrderItems(order: DeliveryOrder): DeliveryOrder {
-  if (order.items && order.items.length > 0) return order;
-  const seed = SEED_ORDERS.find((s) => String(s.id) === String(order.id));
-  if (seed?.items && seed.items.length > 0) {
-    return {
-      ...order,
-      items: seed.items,
-      original_amount: order.original_amount ?? order.amount,
-    };
-  }
-  const amt = toNumber(order.amount) || 100000;
+function normalizeOrderItem(raw: any, orderId: number | string, index: number): DeliveryOrderItem {
+  const numericId = raw?.order_item_id ?? raw?.id;
+  const parsedOrderItemId =
+    typeof numericId === 'number'
+      ? numericId
+      : /^\d+$/.test(String(numericId ?? ''))
+        ? Number(numericId)
+        : undefined;
+
+  const dispatched = toNumber(raw?.quantity_dispatched);
+  const ordered = toNumber(raw?.quantity_ordered ?? raw?.quantity);
+  const effectiveQty = dispatched > 0 ? dispatched : ordered;
+  const unitPrice = toNumber(raw?.unit_price);
+  const totalPrice = toNumber(raw?.total_price ?? raw?.subtotal ?? effectiveQty * unitPrice);
+
   return {
-    ...order,
-    items: [
-      {
-        id: `${order.id}-1`,
-        name: 'Mercancía General Alimentos MicroMaster',
-        quantity: Math.max(1, Math.round(amt / 50000)),
-        unit: 'Cajas',
-        unit_price: 50000,
-        total_price: amt,
-      },
-    ],
-    original_amount: order.original_amount ?? order.amount,
+    id: raw?.id ?? `${orderId}-${index + 1}`,
+    order_item_id: parsedOrderItemId,
+    ingredient_id: raw?.ingredient_id != null ? Number(raw.ingredient_id) : raw?.ingredient?.id,
+    name: String(
+      raw?.name ??
+        raw?.ingredient?.name ??
+        raw?.ingredient_name ??
+        raw?.product_name ??
+        `Producto #${index + 1}`,
+    ),
+    quantity: effectiveQty,
+    quantity_ordered: ordered || effectiveQty,
+    quantity_dispatched: dispatched,
+    quantity_delivered:
+      raw?.quantity_delivered != null ? toNumber(raw.quantity_delivered) : undefined,
+    unit: String(raw?.unit ?? raw?.ingredient?.unit ?? 'unid'),
+    unit_price: unitPrice,
+    total_price: totalPrice,
+    subtotal: raw?.subtotal != null ? toNumber(raw.subtotal) : totalPrice,
+    ingredient: raw?.ingredient ?? null,
+    rejected_quantity: raw?.rejected_quantity != null ? toNumber(raw.rejected_quantity) : 0,
+    rejection_reason: raw?.rejection_reason ?? undefined,
+    confirmed: Boolean(raw?.confirmed),
+  };
+}
+
+function normalizeOrder(raw: any): DeliveryOrder {
+  const orderId = Number(raw?.id ?? raw?.order_id ?? 0);
+  const rawItems = Array.isArray(raw?.items) ? raw.items : [];
+  const items = rawItems.map((it: any, index: number) => normalizeOrderItem(it, orderId, index));
+
+  return {
+    id: orderId,
+    order_number: raw?.order_number ?? (orderId ? `PED-${orderId}` : undefined),
+    route_id: raw?.route_id != null ? Number(raw.route_id) : (raw?.route?.id != null ? Number(raw.route.id) : null),
+    driver_id: raw?.driver_id != null ? Number(raw.driver_id) : null,
+    client_id: raw?.client_id != null ? Number(raw.client_id) : null,
+    client_name: raw?.client?.business_name ?? raw?.client_name ?? null,
+    destination: raw?.destination ?? raw?.client?.address ?? null,
+    delivery_zone: raw?.delivery_zone ?? raw?.client?.delivery_zone ?? raw?.route?.delivery_zone ?? null,
+    latitude: raw?.latitude != null ? Number(raw.latitude) : null,
+    longitude: raw?.longitude != null ? Number(raw.longitude) : null,
+    status: raw?.status,
+    status_label: raw?.status_label,
+    payment_method: raw?.payment_method ?? null,
+    payment_status: raw?.payment_status,
+    payment_status_label: raw?.payment_status_label,
+    amount: raw?.amount,
+    original_amount: raw?.original_amount ?? raw?.amount,
+    adjusted_amount: raw?.adjusted_amount,
+    received_amount: raw?.received_amount ?? null,
+    change_due: raw?.change_due ?? null,
+    bank_reference: raw?.bank_reference ?? null,
+    route: raw?.route ?? null,
+    client: raw?.client ?? null,
+    items,
+    pod_photo_uri: raw?.pod_photo_uri ?? null,
+    pod_photo_url: raw?.pod_photo_url ?? null,
+    transfer_receipt_uri: raw?.transfer_receipt_uri ?? null,
+    transfer_proof_url: raw?.transfer_proof_url ?? null,
+    signature_base64: raw?.signature_base64 ?? null,
+    signature_url: raw?.signature_url ?? null,
+    signature_captured: Boolean(raw?.signature_captured || raw?.signature_url),
   };
 }
 
 export const offlineService = {
+  normalizeOrder,
+
   subscribe(listener: SyncListener): () => void {
     listeners.add(listener);
     return () => {
@@ -254,25 +162,129 @@ export const offlineService = {
     };
   },
 
+  async getActiveRoute(): Promise<DeliveryRoute | null> {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.activeRoute);
+      if (!raw) return null;
+      return JSON.parse(raw) as DeliveryRoute;
+    } catch {
+      return null;
+    }
+  },
+
+  async saveActiveRoute(route: DeliveryRoute | null): Promise<void> {
+    try {
+      if (route) {
+        await AsyncStorage.setItem(STORAGE_KEYS.activeRoute, JSON.stringify(route));
+      } else {
+        await AsyncStorage.removeItem(STORAGE_KEYS.activeRoute);
+      }
+    } catch {
+    }
+  },
+
+  async clearDriverCache(options?: { clearOutbox?: boolean }): Promise<void> {
+    try {
+      const keysToRemove = [
+        STORAGE_KEYS.orders,
+        STORAGE_KEYS.cashTally,
+        STORAGE_KEYS.cashHistory,
+        STORAGE_KEYS.activeRoute,
+      ];
+      if (options?.clearOutbox) {
+        keysToRemove.push(STORAGE_KEYS.outbox, STORAGE_KEYS.sos);
+      }
+      await Promise.all(keysToRemove.map((key) => AsyncStorage.removeItem(key)));
+      notifyListeners();
+    } catch {
+    }
+  },
+
+  async handleUserSessionStart(userId: number | string): Promise<void> {
+    try {
+      const nextId = String(userId);
+      const prevId = await AsyncStorage.getItem(STORAGE_KEYS.ownerUserId);
+      const isDifferentUser = Boolean(prevId && prevId !== nextId);
+
+      await this.clearDriverCache({ clearOutbox: isDifferentUser });
+      await AsyncStorage.setItem(STORAGE_KEYS.ownerUserId, nextId);
+    } catch {
+    }
+  },
+
+  computeLiveCashTally(routeOrders: DeliveryOrder[], outbox: OutboxAction[]): number {
+    const orderById = new Map<string, DeliveryOrder>();
+    routeOrders.forEach((order) => {
+      orderById.set(String(order.id), order);
+    });
+
+    const countedIds = new Set<string>();
+    let total = 0;
+
+    for (const order of routeOrders) {
+      if (order.status === 'delivered' && order.payment_method === 'cash') {
+        countedIds.add(String(order.id));
+        total += toNumber(order.amount);
+      }
+    }
+
+    for (const action of outbox) {
+      if (action.status !== 'pending' && action.status !== 'failed' && action.status !== 'syncing') {
+        continue;
+      }
+      if (action.type !== 'COMPLETE_DELIVERY') continue;
+
+      const actionOrderId = String(action.orderId ?? action.payload.orderId ?? '');
+      if (!actionOrderId || countedIds.has(actionOrderId) || !orderById.has(actionOrderId)) {
+        continue;
+      }
+
+      if (action.payload.paymentMethod === 'cash') {
+        countedIds.add(actionOrderId);
+        const fallbackAmt = toNumber(orderById.get(actionOrderId)?.amount);
+        total += toNumber(action.payload.recalculatedAmount ?? action.payload.receivedAmount ?? fallbackAmt);
+      }
+    }
+
+    return Math.max(0, total);
+  },
+
   async getOrders(): Promise<DeliveryOrder[]> {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.orders);
-      if (raw) {
-        const parsed = JSON.parse(raw) as DeliveryOrder[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map(ensureOrderItems);
-        }
-      }
-      await AsyncStorage.setItem(STORAGE_KEYS.orders, JSON.stringify(SEED_ORDERS));
-      return SEED_ORDERS;
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map(normalizeOrder);
     } catch {
-      return SEED_ORDERS;
+      return [];
     }
   },
 
   async saveOrders(orders: DeliveryOrder[]): Promise<void> {
     try {
-      await AsyncStorage.setItem(STORAGE_KEYS.orders, JSON.stringify(orders));
+      const normalized = orders.map(normalizeOrder);
+      const [existing, outbox] = await Promise.all([this.getOrders(), this.getOutbox()]);
+
+      const pendingOrderIds = new Set(
+        outbox
+          .filter(
+            (a) =>
+              (a.status === 'pending' || a.status === 'failed' || a.status === 'syncing') &&
+              (a.type === 'COMPLETE_DELIVERY' || a.type === 'REJECT_DELIVERY'),
+          )
+          .map((a) => String(a.orderId ?? a.payload.orderId ?? '')),
+      );
+
+      const merged = normalized.map((remote) => {
+        if (pendingOrderIds.has(String(remote.id))) {
+          const localMatch = existing.find((e) => String(e.id) === String(remote.id));
+          if (localMatch) return localMatch;
+        }
+        return remote;
+      });
+
+      await AsyncStorage.setItem(STORAGE_KEYS.orders, JSON.stringify(merged));
       notifyListeners();
     } catch {
     }
@@ -281,21 +293,25 @@ export const offlineService = {
   async getOrderById(id: number | string): Promise<DeliveryOrder | null> {
     const orders = await this.getOrders();
     const found = orders.find((o) => String(o.id) === String(id));
-    return found ? ensureOrderItems(found) : null;
+    return found ?? null;
   },
 
-  async updateLocalOrder(id: number | string, patch: Partial<DeliveryOrder>): Promise<DeliveryOrder | null> {
+  async updateLocalOrder(
+    id: number | string,
+    patch: Partial<DeliveryOrder>,
+  ): Promise<DeliveryOrder | null> {
     const orders = await this.getOrders();
     let updatedOrder: DeliveryOrder | null = null;
     const nextOrders = orders.map((o) => {
       if (String(o.id) === String(id)) {
-        updatedOrder = { ...o, ...patch };
+        updatedOrder = normalizeOrder({ ...o, ...patch });
         return updatedOrder;
       }
       return o;
     });
     if (updatedOrder) {
-      await this.saveOrders(nextOrders);
+      await AsyncStorage.setItem(STORAGE_KEYS.orders, JSON.stringify(nextOrders));
+      notifyListeners();
     }
     return updatedOrder;
   },
@@ -307,7 +323,7 @@ export const offlineService = {
 
       const orders = await this.getOrders();
       const initialCash = orders.reduce((sum, order) => {
-        if (order.status === 'delivered' && (order.payment_method === 'cash' || !order.payment_method)) {
+        if (order.status === 'delivered' && order.payment_method === 'cash') {
           return sum + toNumber(order.amount);
         }
         return sum;
@@ -348,7 +364,8 @@ export const offlineService = {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.outbox);
       if (!raw) return [];
-      return JSON.parse(raw) as OutboxAction[];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as OutboxAction[]) : [];
     } catch {
       return [];
     }
@@ -359,7 +376,11 @@ export const offlineService = {
     return outbox.filter((a) => a.status === 'pending' || a.status === 'failed').length;
   },
 
-  async enqueueAction(type: OutboxActionType, payload: Record<string, unknown>, orderId?: number | string): Promise<OutboxAction> {
+  async enqueueAction(
+    type: OutboxActionType,
+    payload: Record<string, unknown>,
+    orderId?: number | string,
+  ): Promise<OutboxAction> {
     const action: OutboxAction = {
       id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       type,
@@ -380,7 +401,10 @@ export const offlineService = {
     return action;
   },
 
-  async sendSos(emergencyType: 'Falla Mecánica' | 'Accidente' | 'Vía Bloqueada', coords: { latitude: number; longitude: number } | null): Promise<void> {
+  async sendSos(
+    emergencyType: 'Falla Mecánica' | 'Accidente' | 'Vía Bloqueada',
+    coords: { latitude: number; longitude: number } | null,
+  ): Promise<void> {
     const alert: SosAlert = {
       id: `sos-${Date.now()}`,
       type: emergencyType,
@@ -400,8 +424,9 @@ export const offlineService = {
 
     await this.enqueueAction('SEND_SOS', {
       emergencyType,
-      latitude: coords?.latitude,
-      longitude: coords?.longitude,
+      description: `S.O.S. Conductor: ${emergencyType}`,
+      latitude: coords?.latitude ?? null,
+      longitude: coords?.longitude ?? null,
       reported_at: new Date().toISOString(),
     });
   },
@@ -427,97 +452,154 @@ export const offlineService = {
   },
 
   async syncOutbox(): Promise<{ synced: number; failed: number }> {
-    const outbox = await this.getOutbox();
-    const pending = outbox.filter((a) => a.status === 'pending' || a.status === 'failed');
+    if (syncInFlight) {
+      return syncInFlight;
+    }
 
-    if (pending.length === 0) return { synced: 0, failed: 0 };
+    syncInFlight = (async () => {
+      const outbox = await this.getOutbox();
+      const pending = outbox.filter((a) => a.status === 'pending' || a.status === 'failed');
 
-    let syncedCount = 0;
-    let failedCount = 0;
+      if (pending.length === 0) return { synced: 0, failed: 0 };
 
-    for (const item of pending) {
-      item.status = 'syncing';
-      try {
-        switch (item.type) {
-          case 'COMPLETE_DELIVERY': {
-            const orderId = (item.orderId ?? item.payload.orderId) as string | number | undefined;
-            if (orderId) {
-              await deliveryService.setOrderStatus(orderId, 'delivered');
-              if (item.payload.otpCode) {
-                await deliveryService.completePayment(orderId, String(item.payload.otpCode)).catch(() => undefined);
+      let syncedCount = 0;
+      let failedCount = 0;
+
+      for (const item of pending) {
+        item.status = 'syncing';
+        try {
+          switch (item.type) {
+            case 'COMPLETE_DELIVERY': {
+              const orderId = item.orderId ?? (item.payload.orderId as string | number | undefined);
+              if (orderId != null) {
+                const returns = Array.isArray(item.payload.returns)
+                  ? (item.payload.returns as DeliveryReturnInput[])
+                  : undefined;
+                const result = await deliveryService.completeDelivery(orderId, {
+                  payment_method: (item.payload.paymentMethod as PaymentMethod) ?? 'cash',
+                  received_amount:
+                    item.payload.receivedAmount !== undefined
+                      ? Number(item.payload.receivedAmount)
+                      : undefined,
+                  reference:
+                    typeof item.payload.reference === 'string'
+                      ? item.payload.reference
+                      : undefined,
+                  client_event_id: item.id,
+                  returns,
+                  pod_photo_uri:
+                    typeof item.payload.photoUri === 'string' ? item.payload.photoUri : null,
+                  transfer_receipt_uri:
+                    typeof item.payload.transferReceiptUri === 'string'
+                      ? item.payload.transferReceiptUri
+                      : null,
+                  signature_base64:
+                    typeof item.payload.signatureBase64 === 'string'
+                      ? item.payload.signatureBase64
+                      : null,
+                });
+
+                if (result.order) {
+                  await this.updateLocalOrder(orderId, result.order);
+                }
               }
+              break;
             }
-            break;
-          }
 
-          case 'REGISTER_PAYMENT': {
-            const orderId = (item.orderId ?? item.payload.orderId) as string | number | undefined;
-            if (orderId) {
-              await deliveryService.updatePayment({
-                orderId,
-                paymentMethod: (item.payload.paymentMethod as PaymentMethod) ?? 'cash',
-                receivedAmount: Number(item.payload.receivedAmount ?? 0),
+            case 'REJECT_DELIVERY': {
+              const orderId = item.orderId ?? (item.payload.orderId as string | number | undefined);
+              if (orderId != null) {
+                const result = await deliveryService.rejectDelivery(orderId, {
+                  reason: String(item.payload.reason ?? 'Rechazo en sitio'),
+                  disposition:
+                    (item.payload.disposition as 'quarantine' | 'restock' | 'waste') ??
+                    'quarantine',
+                  client_event_id: item.id,
+                  pod_photo_uri:
+                    typeof item.payload.photoUri === 'string' ? item.payload.photoUri : null,
+                  latitude:
+                    typeof item.payload.latitude === 'number' ? item.payload.latitude : null,
+                  longitude:
+                    typeof item.payload.longitude === 'number' ? item.payload.longitude : null,
+                });
+                if (result.order) {
+                  await this.updateLocalOrder(orderId, result.order);
+                }
+              }
+              break;
+            }
+
+            case 'SEND_SOS': {
+              await deliveryService.reportSos({
+                description: String(
+                  item.payload.description ??
+                    `S.O.S. Conductor: ${String(item.payload.emergencyType ?? 'Emergencia')}`,
+                ),
+                latitude:
+                  typeof item.payload.latitude === 'number' ? item.payload.latitude : null,
+                longitude:
+                  typeof item.payload.longitude === 'number' ? item.payload.longitude : null,
               });
+              break;
             }
-            break;
-          }
 
-          case 'REPORT_INCIDENT': {
-            const orderId = (item.orderId ?? item.payload.orderId) as string | number | undefined;
-            if (orderId) {
+            case 'REGISTER_PAYMENT': {
+              const orderId = item.orderId ?? (item.payload.orderId as string | number | undefined);
+              if (orderId != null) {
+                await deliveryService.updatePayment({
+                  orderId,
+                  paymentMethod: (item.payload.paymentMethod as PaymentMethod) ?? 'cash',
+                  receivedAmount: Number(item.payload.receivedAmount ?? 0),
+                  reference:
+                    typeof item.payload.reference === 'string'
+                      ? item.payload.reference
+                      : undefined,
+                  clientEventId: item.id,
+                });
+              }
+              break;
+            }
+
+            case 'REPORT_INCIDENT': {
+              const orderId = item.orderId ?? (item.payload.orderId as string | number | undefined);
               await deliveryService.reportIncident({
-                orderId,
+                orderId: orderId ?? null,
                 type: (item.payload.type as IncidentType) ?? 'OTHER',
                 description: String(item.payload.description ?? ''),
                 routeId: typeof item.payload.routeId === 'number' ? item.payload.routeId : null,
+                latitude:
+                  typeof item.payload.latitude === 'number' ? item.payload.latitude : null,
+                longitude:
+                  typeof item.payload.longitude === 'number' ? item.payload.longitude : null,
               });
+              break;
             }
-            break;
           }
 
-          case 'REJECT_DELIVERY': {
-            const orderId = (item.orderId ?? item.payload.orderId) as string | number | undefined;
-            if (orderId) {
-              await deliveryService.setOrderStatus(orderId, 'cancelled');
-              await deliveryService.reportIncident({
-                orderId,
-                type: 'CLIENT_NOT_FOUND',
-                description: `Entrega rechazada: ${String(item.payload.reason ?? 'Rechazo por cliente')}`,
-              }).catch(() => undefined);
-            }
-            break;
-          }
-
-          case 'SEND_SOS': {
-            if (typeof item.payload.latitude === 'number' && typeof item.payload.longitude === 'number') {
-              await deliveryService.sendLocation({
-                latitude: item.payload.latitude,
-                longitude: item.payload.longitude,
-              }).catch(() => undefined);
-            }
-            await deliveryService.reportIncident({
-              orderId: 0,
-              type: 'VEHICLE_BREAKDOWN',
-              description: `[ALERTA S.O.S. CONDUCTOR] ${String(item.payload.emergencyType)} - Coords: ${item.payload.latitude}, ${item.payload.longitude}`,
-            }).catch(() => undefined);
-            break;
-          }
+          item.status = 'synced';
+          item.errorMessage = undefined;
+          syncedCount++;
+        } catch (err: unknown) {
+          const isNetworkOrServer =
+            isApiFailure(err) && (err.status === 0 || err.status >= 500);
+          item.status = isNetworkOrServer ? 'pending' : 'failed';
+          item.retryCount = (item.retryCount ?? 0) + 1;
+          item.errorMessage = getApiErrorMessage(err);
+          failedCount++;
         }
-
-        item.status = 'synced';
-        syncedCount++;
-      } catch (err: unknown) {
-        item.status = 'failed';
-        item.retryCount = (item.retryCount ?? 0) + 1;
-        item.errorMessage = err instanceof Error ? err.message : 'Error de conexión';
-        failedCount++;
       }
+
+      const remaining = outbox.filter((a) => a.status !== 'synced');
+      await AsyncStorage.setItem(STORAGE_KEYS.outbox, JSON.stringify(remaining));
+      notifyListeners();
+
+      return { synced: syncedCount, failed: failedCount };
+    })();
+
+    try {
+      return await syncInFlight;
+    } finally {
+      syncInFlight = null;
     }
-
-    const remaining = outbox.filter((a) => a.status !== 'synced');
-    await AsyncStorage.setItem(STORAGE_KEYS.outbox, JSON.stringify(remaining));
-    notifyListeners();
-
-    return { synced: syncedCount, failed: failedCount };
   },
 };

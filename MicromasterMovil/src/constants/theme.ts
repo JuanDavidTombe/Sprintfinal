@@ -1,21 +1,35 @@
 import { Platform, type ViewStyle } from 'react-native';
 
 export const colors = {
-  background: '#0B1220',
-  surface: '#121C2E',
-  surfaceAlt: '#182540',
-  border: '#22314C',
-  primary: '#10B981',
-  primaryPressed: '#059669',
-  primarySoft: 'rgba(16, 185, 129, 0.16)',
-  text: '#E8EEF9',
-  textMuted: '#8FA1BC',
-  onPrimary: '#04150F',
-  danger: '#F87171',
-  dangerSoft: 'rgba(248, 113, 113, 0.14)',
-  warning: '#FBBF24',
-  info: '#60A5FA',
-  success: '#34D399',
+  background: '#FAF7F4',
+  surface: '#FFFFFF',
+  surfaceAlt: '#F3EDE6',
+  border: '#E5DFD7',
+  borderStrong: '#D4CCC2',
+  executiveDeep: '#0F294A',
+  executiveMid: '#183E73',
+  primary: '#1D4ED8',
+  primaryBright: '#2563EB',
+  primaryPressed: '#1E40AF',
+  primarySoft: '#EFF6FF',
+  primaryBorder: '#BFDBFE',
+  text: '#0F172A',
+  textSecondary: '#334155',
+  textMuted: '#64748B',
+  onPrimary: '#FFFFFF',
+  danger: '#DC2626',
+  dangerDark: '#B91C1C',
+  dangerSoft: '#FEF2F2',
+  dangerBorder: '#FECACA',
+  warning: '#D97706',
+  warningSoft: '#FFFBEB',
+  warningBorder: '#FDE68A',
+  info: '#0284C7',
+  infoSoft: '#F0F9FF',
+  infoBorder: '#BAE6FD',
+  success: '#059669',
+  successSoft: '#ECFDF5',
+  successBorder: '#A7F3D0',
   white: '#FFFFFF',
 } as const;
 
@@ -36,11 +50,35 @@ export const radius = {
 } as const;
 
 export const softShadow: ViewStyle = {
-  shadowColor: '#000000',
-  shadowOpacity: 0.35,
+  shadowColor: '#0F172A',
+  shadowOpacity: 0.08,
+  shadowRadius: 12,
+  shadowOffset: { width: 0, height: 4 },
+  elevation: Platform.OS === 'android' ? 3 : 0,
+};
+
+export const executiveShadow: ViewStyle = {
+  shadowColor: '#0F294A',
+  shadowOpacity: 0.24,
   shadowRadius: 16,
-  shadowOffset: { width: 0, height: 8 },
-  elevation: Platform.OS === 'android' ? 6 : 0,
+  shadowOffset: { width: 0, height: 7 },
+  elevation: Platform.OS === 'android' ? 7 : 0,
+};
+
+export const executiveShadowPressed: ViewStyle = {
+  shadowColor: '#0F294A',
+  shadowOpacity: 0.12,
+  shadowRadius: 6,
+  shadowOffset: { width: 0, height: 2 },
+  elevation: Platform.OS === 'android' ? 2 : 0,
+};
+
+export const dangerShadow: ViewStyle = {
+  shadowColor: '#991B1B',
+  shadowOpacity: 0.22,
+  shadowRadius: 12,
+  shadowOffset: { width: 0, height: 5 },
+  elevation: Platform.OS === 'android' ? 5 : 0,
 };
 
 export const typography = {

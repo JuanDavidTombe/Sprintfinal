@@ -4,8 +4,9 @@ import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { Card } from '@/components/Card';
+import { ExecutiveGradient } from '@/components/ExecutiveGradient';
 import { Screen } from '@/components/Screen';
-import { colors, radius, spacing } from '@/constants/theme';
+import { colors, executiveShadow, radius, spacing } from '@/constants/theme';
 import { useSession } from '@/context/AuthContext';
 
 export default function ProfileScreen() {
@@ -13,7 +14,7 @@ export default function ProfileScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
-  const normalizedName = user?.name ? user.name.replace(/Palehor/gi, 'Palechor') : 'Sin nombre';
+  const normalizedName = user?.name?.trim() ? user.name.trim() : 'Sin nombre';
 
   const initials = normalizedName
     .split(' ')
@@ -53,22 +54,25 @@ export default function ProfileScreen() {
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <Text style={styles.title}>Perfil Operativo</Text>
 
-        <Card accent>
+        <View style={styles.heroCard}>
+          <ExecutiveGradient variant="deep" />
           <View style={styles.profileHeader}>
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>{initials}</Text>
             </View>
             <View style={styles.profileText}>
               <Text style={styles.name}>{normalizedName}</Text>
-              <Text style={styles.email}>{user?.email ?? '—'}</Text>
+              <Text adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1} style={styles.email}>
+                {user?.email ?? '—'}
+              </Text>
             </View>
           </View>
 
           <View style={styles.rolePill}>
-            <Ionicons color={colors.primary} name="shield-checkmark-outline" size={14} />
+            <Ionicons color="#93C5FD" name="shield-checkmark-outline" size={14} />
             <Text style={styles.roleText}>{user?.role_label ?? user?.role ?? 'Operador'}</Text>
           </View>
-        </Card>
+        </View>
 
         <Card
           header={
@@ -81,7 +85,9 @@ export default function ProfileScreen() {
           </View>
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Correo Corporativo</Text>
-            <Text style={styles.infoValue}>{user?.email ?? '—'}</Text>
+            <Text adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1} style={styles.infoValue}>
+              {user?.email ?? '—'}
+            </Text>
           </View>
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Documento (CC / NIT)</Text>
@@ -128,6 +134,18 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '800',
   },
+  heroCard: {
+    backgroundColor: colors.executiveDeep,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: '#1E3A8A',
+    borderTopColor: '#3B82F6',
+    borderBottomWidth: 3,
+    padding: spacing.md,
+    gap: spacing.md,
+    overflow: 'hidden',
+    ...executiveShadow,
+  },
   profileHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -137,14 +155,14 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: radius.pill,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.executiveMid,
     borderWidth: 2,
-    borderColor: colors.primary,
+    borderColor: '#60A5FA',
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
-    color: colors.primary,
+    color: '#FFFFFF',
     fontSize: 20,
     fontWeight: '800',
   },
@@ -153,12 +171,12 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   name: {
-    color: colors.text,
-    fontSize: 17,
+    color: '#FFFFFF',
+    fontSize: 18,
     fontWeight: '800',
   },
   email: {
-    color: colors.textMuted,
+    color: '#BFDBFE',
     fontSize: 13,
   },
   rolePill: {
@@ -166,18 +184,19 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     alignItems: 'center',
     gap: spacing.xs,
-    backgroundColor: colors.surface,
+    backgroundColor: '#173A6B',
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: '#60A5FA',
     paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 4,
+    paddingVertical: 5,
   },
   roleText: {
-    color: colors.primary,
+    color: '#EFF6FF',
     fontSize: 11,
     fontWeight: '800',
     textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   sectionTitle: {
     color: colors.text,
@@ -196,8 +215,10 @@ const styles = StyleSheet.create({
   infoLabel: {
     color: colors.textMuted,
     fontSize: 13,
+    flexShrink: 0,
   },
   infoValue: {
+    flex: 1,
     flexShrink: 1,
     color: colors.text,
     fontSize: 13,

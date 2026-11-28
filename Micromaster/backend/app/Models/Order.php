@@ -13,7 +13,12 @@ class Order extends Model
     protected $fillable = [
         'route_id',
         'driver_id',
+        'client_id',
         'destination',
+        'delivery_zone',
+        'source_channel',
+        'external_order_id',
+        'idempotency_key',
         'latitude',
         'longitude',
         'client_name',
@@ -27,9 +32,13 @@ class Order extends Model
         'is_bank_reconciled',
         'bank_name',
         'bank_reference',
+        'transfer_proof_url',
+        'signature_url',
+        'pod_photo_url',
         'bank_fee',
         'reconciled_at',
         'reconciled_by',
+        'cash_closure_id',
         'credit_days',
         'contingency',
         'contingency_reason',
@@ -44,6 +53,31 @@ class Order extends Model
     public function driver()
     {
         return $this->belongsTo(User::class, 'driver_id');
+    }
+
+    public function client()
+    {
+        return $this->belongsTo(Client::class);
+    }
+
+    public function items()
+    {
+        return $this->hasMany(OrderItem::class);
+    }
+
+    public function returns()
+    {
+        return $this->hasMany(DeliveryReturn::class);
+    }
+
+    public function payments()
+    {
+        return $this->hasMany(Payment::class);
+    }
+
+    public function cashClosure()
+    {
+        return $this->belongsTo(CashClosure::class);
     }
 
     public function reconciledBy()

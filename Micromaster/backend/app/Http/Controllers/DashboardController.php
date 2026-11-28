@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Batch;
 use App\Models\Ingredient;
+use App\Models\InventoryMovement;
 use App\Models\Order;
 use App\Models\Recipe;
 use App\Models\User;
+use App\Services\InventoryValuationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -22,9 +24,10 @@ class DashboardController extends Controller
             return $this->forbidden();
         }
 
-        $totalInventory = Batch::sum('quantity');
-        $totalInventoryValue = Batch::join('ingredients', 'batches.ingredient_id', '=', 'ingredients.id')
-            ->sum(DB::raw('batches.quantity * ingredients.cost_per_unit'));
+        $valuation = InventoryValuationService::getValuation();
+        $totalInventory = $valuation['available_kg'];
+        $totalInventoryValue = $valuation['available_value'];
+        $quarantinedInventoryValue = $valuation['quarantined_value'];
 
         $criticalBatches = Batch::where('expiration_date', '<', $now)->count();
         $warningBatches = Batch::where('expiration_date', '>=', $now)
@@ -32,17 +35,26 @@ class DashboardController extends Controller
             ->count();
         $optimalBatches = Batch::where('expiration_date', '>', $now->copy()->addDays(7))->count();
 
-        $totalWaste = Batch::where('status', 'critical')->sum('quantity');
+        // total_waste_kg: inventory_movements tipo waste es fuente única (storeFloorWaste ya registra en Kardex)
+        $startOfMonth = $now->copy()->startOfMonth();
+        $endOfMonth = $now->copy()->endOfMonth();
+
+        $totalWaste = (float) InventoryMovement::where('type', 'waste')
+            ->whereBetween('occurred_at', [$startOfMonth, $endOfMonth])
+            ->sum('quantity');
+
         $totalBatches = Batch::count();
         $totalIngredients = Ingredient::count();
         $totalRecipes = Recipe::count();
 
         $pendingOrders = Order::where('payment_status', 'pending')->count();
         $completedOrders = Order::where('payment_status', 'completed')->count();
-        $totalRevenue = Order::where('payment_status', 'completed')->sum('amount');
-        $totalCollected = Order::where('payment_status', 'completed')->sum('received_amount');
+        $inTransitOrders = Order::where('status', 'in_transit')->count();
+        $totalRevenue = (float) Order::where('payment_status', 'completed')->sum('amount');
+        $totalCollected = (float) Order::where('payment_status', 'completed')->sum('amount');
 
-        $expiringThisWeek = Batch::where('expiration_date', '>=', $now)
+        $expiringThisWeek = Batch::with('ingredient')
+            ->where('expiration_date', '>=', $now)
             ->where('expiration_date', '<=', $now->copy()->addDays(7))
             ->orderBy('expiration_date', 'asc')
             ->take(5)
@@ -72,7 +84,9 @@ class DashboardController extends Controller
             ],
             'kpis' => [
                 'total_inventory_kg' => round($totalInventory, 2),
+                'inventory_unit_breakdown' => $valuation['unit_breakdown'] ?? [],
                 'total_inventory_value' => round($totalInventoryValue, 2),
+                'quarantined_inventory_value' => round($quarantinedInventoryValue, 2),
                 'total_batches' => $totalBatches,
                 'total_ingredients' => $totalIngredients,
                 'total_recipes' => $totalRecipes,
@@ -82,6 +96,7 @@ class DashboardController extends Controller
                 'total_waste_kg' => round($totalWaste, 2),
                 'pending_orders' => $pendingOrders,
                 'completed_orders' => $completedOrders,
+                'in_transit_orders' => $inTransitOrders,
                 'total_revenue' => round($totalRevenue, 2),
                 'total_collected' => round($totalCollected, 2),
                 'pending_users_count' => $pendingUsersCount,
@@ -91,7 +106,7 @@ class DashboardController extends Controller
                 'expiring_this_week' => $expiringThisWeek,
             ],
             'fefo_matrix' => [
-                ['type' => 'Optimal', 'count' => $optimalBatches, 'color' => '#CCFF00'],
+                ['type' => 'Óptimo', 'count' => $optimalBatches, 'color' => '#CCFF00'],
                 ['type' => 'Próximo a vencer', 'count' => $warningBatches, 'color' => '#F09163'],
                 ['type' => 'Crítico', 'count' => $criticalBatches, 'color' => '#FF0000'],
             ],

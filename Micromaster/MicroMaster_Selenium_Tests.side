@@ -1,0 +1,269 @@
+{
+  "id": "e6a0a03d-d128-444a-9ef5-1815e9851141",
+  "version": "2.0",
+  "name": "MicroMaster - Pruebas Automatizadas",
+  "url": "http://micromaster.test",
+  "tests": [
+    {
+      "id": "c1a00001-0001-0001-0001-000000000001",
+      "name": "CP-1 Inicio de Sesion",
+      "commands": [
+        {
+          "id": "cmd-1-01",
+          "comment": "Abrir la pagina de login",
+          "command": "open",
+          "target": "/login",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-1-02",
+          "comment": "Establecer tamano de ventana estandar",
+          "command": "setWindowSize",
+          "target": "1366x768",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-1-03",
+          "comment": "Digitar correo de Administrador",
+          "command": "type",
+          "target": "css=input[type='email']",
+          "targets": [
+            ["css=input[type='email']", "css:finder"],
+            ["xpath=//input[@type='email']", "xpath:attributes"]
+          ],
+          "value": "admin@micromaster.com"
+        },
+        {
+          "id": "cmd-1-04",
+          "comment": "Digitar contrasena de Administrador",
+          "command": "type",
+          "target": "css=input[type='password']",
+          "targets": [
+            ["css=input[type='password']", "css:finder"],
+            ["xpath=//input[@type='password']", "xpath:attributes"]
+          ],
+          "value": "password"
+        },
+        {
+          "id": "cmd-1-05",
+          "comment": "Hacer clic en el boton de Ingresar",
+          "command": "click",
+          "target": "css=button[type='submit']",
+          "targets": [
+            ["css=button[type='submit']", "css:finder"],
+            ["xpath=//button[@type='submit']", "xpath:attributes"]
+          ],
+          "value": ""
+        },
+        {
+          "id": "cmd-1-06",
+          "comment": "Esperar carga del dashboard",
+          "command": "pause",
+          "target": "2000",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-1-07",
+          "comment": "Verificar que el rol Administrador este activo en la barra superior",
+          "command": "assertText",
+          "target": "css=header span.font-mono",
+          "targets": [
+            ["css=header span.font-mono", "css:finder"]
+          ],
+          "value": "ADMINISTRADOR"
+        }
+      ]
+    },
+    {
+      "id": "c1a00002-0002-0002-0002-000000000002",
+      "name": "CP-2 Inventario y Stock",
+      "commands": [
+        {
+          "id": "cmd-2-01",
+          "comment": "Navegar al modulo de Inventario y Stock FEFO",
+          "command": "open",
+          "target": "/stock",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-2-02",
+          "comment": "Esperar carga de lotes de inventario",
+          "command": "pause",
+          "target": "1500",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-2-03",
+          "comment": "Verificar titulo del modulo en la cabecera",
+          "command": "assertText",
+          "target": "css=header p",
+          "targets": [
+            ["css=header p", "css:finder"]
+          ],
+          "value": "Control Maestro de Insumos & Lotes FEFO"
+        },
+        {
+          "id": "cmd-2-04",
+          "comment": "Verificar presencia del boton de recepcion de materia prima",
+          "command": "assertElementPresent",
+          "target": "css=a[href='/stock/entradas']",
+          "targets": [
+            ["css=a[href='/stock/entradas']", "css:finder"]
+          ],
+          "value": ""
+        }
+      ]
+    },
+    {
+      "id": "c1a00003-0003-0003-0003-000000000003",
+      "name": "CP-3 Recetas y Produccion",
+      "commands": [
+        {
+          "id": "cmd-3-01",
+          "comment": "Navegar a Produccion y Costeo BOM",
+          "command": "open",
+          "target": "/cost/recetas",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-3-02",
+          "comment": "Esperar carga de formulas maestras",
+          "command": "pause",
+          "target": "1500",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-3-03",
+          "comment": "Verificar titulo del modulo de recetas",
+          "command": "assertText",
+          "target": "css=header p",
+          "targets": [
+            ["css=header p", "css:finder"]
+          ],
+          "value": "Fórmulas Maestro BOM & Costeo Estándar"
+        },
+        {
+          "id": "cmd-3-04",
+          "comment": "Verificar que cargue la lista o simulador de recetas",
+          "command": "assertElementPresent",
+          "target": "css=main",
+          "targets": [
+            ["css=main", "css:finder"]
+          ],
+          "value": ""
+        }
+      ]
+    },
+    {
+      "id": "c1a00004-0004-0004-0004-000000000004",
+      "name": "CP-4 Rutas y Mapa GPS",
+      "commands": [
+        {
+          "id": "cmd-4-01",
+          "comment": "Navegar a la vista de Despacho y Monitoreo GPS",
+          "command": "open",
+          "target": "/delivery",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-4-02",
+          "comment": "Esperar carga de rutas y OpenStreetMap",
+          "command": "pause",
+          "target": "2000",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-4-03",
+          "comment": "Verificar titulo del modulo sin Termoking",
+          "command": "assertText",
+          "target": "css=header p",
+          "targets": [
+            ["css=header p", "css:finder"]
+          ],
+          "value": "Monitoreo GPS de Flota & Hoja de Ruta B2B"
+        },
+        {
+          "id": "cmd-4-04",
+          "comment": "Verificar que el contenedor del mapa Leaflet este presente",
+          "command": "assertElementPresent",
+          "target": "css=.leaflet-container",
+          "targets": [
+            ["css=.leaflet-container", "css:finder"]
+          ],
+          "value": ""
+        }
+      ]
+    },
+    {
+      "id": "c1a00005-0005-0005-0005-000000000005",
+      "name": "CP-5 Gestion de Usuarios RBAC",
+      "commands": [
+        {
+          "id": "cmd-5-01",
+          "comment": "Navegar al panel de Administracion y Usuarios",
+          "command": "open",
+          "target": "/settings",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-5-02",
+          "comment": "Esperar carga del panel de gobierno RBAC",
+          "command": "pause",
+          "target": "1500",
+          "targets": [],
+          "value": ""
+        },
+        {
+          "id": "cmd-5-03",
+          "comment": "Verificar titulo del modulo de seguridad",
+          "command": "assertText",
+          "target": "css=header p",
+          "targets": [
+            ["css=header p", "css:finder"]
+          ],
+          "value": "Gobierno de Accesos RBAC & Aprobación de Operarios"
+        },
+        {
+          "id": "cmd-5-04",
+          "comment": "Verificar presencia del contenedor de usuarios y solicitudes",
+          "command": "assertElementPresent",
+          "target": "css=main",
+          "targets": [
+            ["css=main", "css:finder"]
+          ],
+          "value": ""
+        }
+      ]
+    }
+  ],
+  "suites": [
+    {
+      "id": "s1a00001-0001-0001-0001-000000000001",
+      "name": "Suite Pruebas MicroMaster Administrador",
+      "persistSession": true,
+      "parallel": false,
+      "timeout": 300,
+      "tests": [
+        "c1a00001-0001-0001-0001-000000000001",
+        "c1a00002-0002-0002-0002-000000000002",
+        "c1a00003-0003-0003-0003-000000000003",
+        "c1a00004-0004-0004-0004-000000000004",
+        "c1a00005-0005-0005-0005-000000000005"
+      ]
+    }
+  ],
+  "urls": [
+    "http://micromaster.test"
+  ],
+  "plugins": []
+}

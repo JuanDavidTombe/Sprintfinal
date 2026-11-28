@@ -1,5 +1,5 @@
 export const SIDEBAR_MENU = {
-  OPERARIO_LOGISTICO: [
+  SUPERVISOR_LOGISTICO: [
     {
       id: 'principal',
       num: '01',
@@ -14,9 +14,9 @@ export const SIDEBAR_MENU = {
       label: 'OPERACIÓN & LOGÍSTICA',
       items: [
         { icon: 'box-arrow-in-down', label: 'Entradas de Proveedores', desc: 'Recepción de mercancía', to: '/stock/entradas' },
-        { icon: 'truck', label: 'Gestión de Pedidos', desc: 'Órdenes B2B y estados', to: '/orders' },
-        { icon: 'geo-alt', label: 'Rutas & Mapa GPS', desc: 'Trazado en vivo de conductores', to: '/delivery' },
-        { icon: 'cash-coin', label: 'Cobros, Caja & OTP', desc: 'Verificación y registro de pago', to: '/delivery/cobro' },
+        { icon: 'truck', label: 'Gestión de Pedidos', desc: 'Órdenes B2B y clientes', to: '/orders' },
+        { icon: 'signpost-2', label: 'Despachos & Rutas por Zona', desc: 'Zonas, picking FEFO y devoluciones', to: '/delivery' },
+        { icon: 'cash-coin', label: 'Liquidación de Caja & Recaudos', desc: 'Arqueo de conductor y actas de cierre', to: '/delivery/cobro' },
       ],
     },
     {
@@ -25,6 +25,7 @@ export const SIDEBAR_MENU = {
       label: 'CONTROL DE CAMPO',
       items: [
         { icon: 'exclamation-octagon', label: 'Novedades e Incidencias', desc: 'Alertas de conductores en ruta', to: '/delivery/incidencias' },
+        { icon: 'qr-code-scan', label: 'Trazabilidad & Recall', desc: 'Genealogía MP→PT y consulta INVIMA', to: '/stock/trazabilidad' },
         { icon: 'file-earmark-text', label: 'Reportes de Bodega', desc: 'Movimientos, filtros y exportación', to: '/stock/alertas' },
       ],
     },
@@ -36,7 +37,7 @@ export const SIDEBAR_MENU = {
       num: '01',
       label: 'PRINCIPAL',
       items: [
-        { icon: 'speedometer2', label: 'Inicio · Tablero de Cocina', desc: 'Tandas y órdenes del día', to: '/cost' },
+        { icon: 'speedometer2', label: 'Inicio · Tablero de Cocina', desc: 'Tandas WIP y órdenes del día', to: '/cost' },
       ],
     },
     {
@@ -44,19 +45,11 @@ export const SIDEBAR_MENU = {
       num: '02',
       label: 'PRODUCCIÓN & RECETAS',
       items: [
-        { icon: 'egg-fried', label: 'Catálogo de Recetas (BOM)', desc: 'Fórmulas, mermas y costeo', to: '/cost/recetas' },
-        { icon: 'printer', label: 'Nueva Tanda (Orden Papel)', desc: 'Emisión y hoja de alistamiento', to: '/cost/tandas' },
-        { icon: 'check2-square', label: 'Cierre de Producción', desc: 'Consumo real y producto terminado', to: '/cost/cierre' },
-        { icon: 'calculator', label: 'Simulador de Escala', desc: 'Kg para producción masiva', to: '/cost/simulador' },
-        { icon: 'check2-circle', label: 'Disponibilidad de Insumos', desc: 'Check automático de stock', to: '/cost/insumos' },
-      ],
-    },
-    {
-      id: 'calidad',
-      num: '03',
-      label: 'CONTROL DE CALIDAD',
-      items: [
-        { icon: 'trash3', label: 'Registro de Mermas', desc: 'Bajas rápidas de desperdicio diario', to: '/cost/mermas' },
+        { icon: 'egg-fried', label: 'Catálogo BOM & Simulador', desc: 'Fórmulas, costeo y simulador', to: '/cost/recetas' },
+        { icon: 'printer', label: 'Iniciar Tanda (WIP)', desc: 'Descuento FEFO y hoja de ruta', to: '/cost/tandas' },
+        { icon: 'check2-square', label: 'Cierre Balance de Masas', desc: 'Alta PT, mermas y cierre de turno', to: '/cost/cierre' },
+        { icon: 'check2-circle', label: 'Disponibilidad de Insumos', desc: 'Check automático de stock apto', to: '/cost/insumos' },
+        { icon: 'qr-code-scan', label: 'Trazabilidad & Recall', desc: 'Genealogía MP→PT y lotes en planta', to: '/stock/trazabilidad' },
       ],
     },
   ],
@@ -73,10 +66,11 @@ export const SIDEBAR_MENU = {
     {
       id: 'auditoria',
       num: '02',
-      label: 'CONTABILIDAD & AUDITORÍA',
+      label: 'CONTABILIDAD & TESORERÍA',
       items: [
         { icon: 'boxes', label: 'Valoración de Inventario', desc: 'Cierre contable y congelación de stock', to: '/reports/inventario' },
         { icon: 'bank', label: 'Conciliación Bancaria y Caja', desc: 'Cruce con extractos bancarios', to: '/reports/pedidos' },
+        { icon: 'cash-coin', label: 'Liquidación de Caja & Recaudos', desc: 'Arqueo de efectivo por conductor', to: '/delivery/cobro' },
         { icon: 'graph-up-arrow', label: 'Reportes de Ventas B2B', desc: 'Ingresos y cobros confirmados', to: '/reports/ventas' },
       ],
     },
@@ -85,6 +79,7 @@ export const SIDEBAR_MENU = {
       num: '03',
       label: 'INFORMES & EXCEL',
       items: [
+        { icon: 'qr-code-scan', label: 'Trazabilidad & Recall', desc: 'Auditoría lote MP→PT→Cliente', to: '/stock/trazabilidad' },
         { icon: 'file-earmark-excel', label: 'Descarga de Informes', desc: 'Kardex, ventas y mermas DIAN', to: '/reports/exportar' },
       ],
     },
@@ -96,7 +91,7 @@ export const SIDEBAR_MENU = {
       num: '01',
       label: 'PRINCIPAL',
       items: [
-        { icon: 'speedometer2', label: 'Inicio · Torre de Control', desc: 'KPIs y estado general', to: '/' },
+        { icon: 'speedometer2', label: 'Inicio', desc: 'Resumen ejecutivo y estado de planta', to: '/' },
       ],
     },
     {
@@ -106,6 +101,7 @@ export const SIDEBAR_MENU = {
       items: [
         { icon: 'box-seam', label: 'Inventario & Stock', desc: 'Resumen de alertas de bodega', to: '/stock' },
         { icon: 'box-arrow-in-down', label: 'Entradas de Proveedores', desc: 'Recepción de mercancía', to: '/stock/entradas' },
+        { icon: 'qr-code-scan', label: 'Trazabilidad & Recall', desc: 'Genealogía MP→PT y retiro sanitario', to: '/stock/trazabilidad' },
         { icon: 'file-earmark-text', label: 'Reportes de Bodega', desc: 'Movimientos, filtros y exportación', to: '/stock/alertas' },
       ],
     },
@@ -114,12 +110,10 @@ export const SIDEBAR_MENU = {
       num: '03',
       label: 'PRODUCCIÓN',
       items: [
-        { icon: 'gear', label: 'Recetas & Producción', desc: 'Tablero de cocina y stock', to: '/cost' },
-        { icon: 'egg-fried', label: 'Catálogo de Recetas (BOM)', desc: 'Fórmulas, mermas y costeo', to: '/cost/recetas' },
-        { icon: 'printer', label: 'Nueva Tanda (Orden Papel)', desc: 'Emisión y hoja de alistamiento', to: '/cost/tandas' },
-        { icon: 'check2-square', label: 'Cierre de Producción', desc: 'Consumo real y producto terminado', to: '/cost/cierre' },
-        { icon: 'trash3', label: 'Registro de Mermas', desc: 'Bajas rápidas de planta', to: '/cost/mermas' },
-        { icon: 'calculator', label: 'Simulador de Escala', desc: 'Kg para producción masiva', to: '/cost/simulador' },
+        { icon: 'gear', label: 'Recetas & Producción', desc: 'Tablero de cocina WIP y stock', to: '/cost' },
+        { icon: 'egg-fried', label: 'Catálogo BOM & Simulador', desc: 'Fórmulas, costeo y simulador', to: '/cost/recetas' },
+        { icon: 'printer', label: 'Iniciar Tanda (WIP)', desc: 'Descuento FEFO y hoja de ruta', to: '/cost/tandas' },
+        { icon: 'check2-square', label: 'Cierre Balance de Masas', desc: 'Alta PT, mermas y cierre de turno', to: '/cost/cierre' },
       ],
     },
     {
@@ -127,9 +121,9 @@ export const SIDEBAR_MENU = {
       num: '04',
       label: 'PEDIDOS & LOGÍSTICA',
       items: [
-        { icon: 'list-task', label: 'Pedidos & Entregas', desc: 'Órdenes B2B y estados', to: '/orders' },
-        { icon: 'geo-alt', label: 'Rutas & Mapa GPS', desc: 'Rutas y novedades de campo', to: '/delivery' },
-        { icon: 'cash-coin', label: 'Cobros, Caja & OTP', desc: 'Verificación y registro de pago', to: '/delivery/cobro' },
+        { icon: 'list-task', label: 'Pedidos & Entregas', desc: 'Órdenes B2B y clientes', to: '/orders' },
+        { icon: 'signpost-2', label: 'Despachos & Rutas por Zona', desc: 'Zonas, picking FEFO y devoluciones', to: '/delivery' },
+        { icon: 'cash-coin', label: 'Liquidación de Caja & Recaudos', desc: 'Arqueo de conductor y actas de cierre', to: '/delivery/cobro' },
         { icon: 'exclamation-octagon', label: 'Novedades e Incidencias', desc: 'Alertas de conductores en ruta', to: '/delivery/incidencias' },
       ],
     },
@@ -138,7 +132,7 @@ export const SIDEBAR_MENU = {
       num: '05',
       label: 'ANÁLISIS & SISTEMA',
       items: [
-        { icon: 'bar-chart-line', label: 'Reportes & Simulaciones', desc: 'Resumen financiero', to: '/reports' },
+        { icon: 'bar-chart-line', label: 'Reportes & Finanzas', desc: 'Resumen financiero', to: '/reports' },
         { icon: 'graph-up-arrow', label: 'Ventas & Conciliación', desc: 'Ingresos y cobros confirmados', to: '/reports/ventas' },
         { icon: 'download', label: 'Descarga de Informes', desc: 'Exportador masivo en CSV', to: '/reports/exportar' },
       ],
@@ -148,22 +142,8 @@ export const SIDEBAR_MENU = {
       num: '06',
       label: 'ADMINISTRACIÓN',
       items: [
-        { icon: 'people', label: 'Gestión de Usuarios & Roles', desc: 'Equipo y matriz de permisos', to: '/settings' },
+        { icon: 'people', label: 'Usuarios, RBAC & Auditoría', desc: 'Personal, matriz RBAC y audit logs', to: '/settings' },
         { icon: 'sliders', label: 'Configuración del Sistema', desc: 'Parámetros generales', to: '/settings/config' },
-      ],
-    },
-  ],
-
-  TRANSPORTISTA: [
-    {
-      id: 'operacion',
-      num: '01',
-      label: 'MI OPERACIÓN',
-      items: [
-        { icon: 'truck', label: 'Mis Pedidos', desc: 'Órdenes asignadas a mi ruta', to: '/orders' },
-        { icon: 'geo-alt', label: 'Mi Ruta & Mapa GPS', desc: 'Trazado y posición en vivo', to: '/delivery' },
-        { icon: 'exclamation-octagon', label: 'Reportar Novedad', desc: 'Incidencias de campo', to: '/delivery/incidencias' },
-        { icon: 'cash-coin', label: 'Cobro OTP', desc: 'Verificación de pago en ruta', to: '/delivery/cobro' },
       ],
     },
   ],

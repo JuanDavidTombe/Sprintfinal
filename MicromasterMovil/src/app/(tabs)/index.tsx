@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Linking,
   Platform,
   Pressable,
@@ -16,11 +17,20 @@ import {
 } from 'react-native';
 
 import { Card } from '@/components/Card';
+import { EmptyState } from '@/components/EmptyState';
+import { ExecutiveGradient } from '@/components/ExecutiveGradient';
 import { Screen } from '@/components/Screen';
 import { SosModal } from '@/components/SosModal';
 import { StatusPill } from '@/components/StatusPill';
 import { isAdmin, isWarehouseOperator } from '@/constants/roles';
-import { colors, radius, spacing } from '@/constants/theme';
+import {
+  colors,
+  dangerShadow,
+  executiveShadow,
+  radius,
+  softShadow,
+  spacing,
+} from '@/constants/theme';
 import { useSession } from '@/context/AuthContext';
 import {
   adminService,
@@ -33,7 +43,8 @@ import {
 import { deliveryService } from '@/services/delivery.service';
 import { offlineService } from '@/services/offline.service';
 import { warehouseService, type WarehouseHubData } from '@/services/warehouse.service';
-import type { DeliveryOrder, User } from '@/types/models';
+import type { DeliveryOrder, DeliveryRoute, User } from '@/types/models';
+import { getApiErrorMessage } from '@/utils/errors';
 import { formatMoney, statusTone } from '@/utils/format';
 
 export default function HomeScreen() {
@@ -58,15 +69,16 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
   const [users, setUsers] = useState<OperationalUserItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
 
   const fetchAll = useCallback(async () => {
     const [dashRes, appRes, depRes, sosRes, usrRes] = await Promise.all([
-      adminService.getFinancialDashboard().catch(() => null),
-      adminService.getApprovals('PENDING').then((res) => res.approvals).catch(() => []),
-      adminService.getStockDepletions().catch(() => []),
-      adminService.getSosSignals().catch(() => []),
-      adminService.getOperationalUsers().catch(() => []),
+      adminService.getFinancialDashboard(),
+      adminService.getApprovals('PENDING').then((res) => res.approvals),
+      adminService.getStockDepletions(),
+      adminService.getSosSignals(),
+      adminService.getOperationalUsers(),
     ]);
 
     return { dashRes, appRes, depRes, sosRes, usrRes };
@@ -78,13 +90,16 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
     fetchAll()
       .then(({ dashRes, appRes, depRes, sosRes, usrRes }) => {
         if (!active) return;
-        if (dashRes) setData(dashRes);
-        if (appRes) setApprovals(appRes);
-        if (depRes) setDepletions(depRes);
-        if (sosRes) setSosSignals(sosRes);
-        if (usrRes) setUsers(usrRes);
+        setError(null);
+        setData(dashRes);
+        setApprovals(appRes);
+        setDepletions(depRes);
+        setSosSignals(sosRes);
+        setUsers(usrRes);
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        if (active) setError(getApiErrorMessage(err));
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -96,15 +111,18 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
+    setError(null);
     fetchAll()
       .then(({ dashRes, appRes, depRes, sosRes, usrRes }) => {
-        if (dashRes) setData(dashRes);
-        if (appRes) setApprovals(appRes);
-        if (depRes) setDepletions(depRes);
-        if (sosRes) setSosSignals(sosRes);
-        if (usrRes) setUsers(usrRes);
+        setData(dashRes);
+        setApprovals(appRes);
+        setDepletions(depRes);
+        setSosSignals(sosRes);
+        setUsers(usrRes);
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        setError(getApiErrorMessage(err));
+      })
       .finally(() => setRefreshing(false));
   }, [fetchAll]);
 
@@ -113,10 +131,11 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
     action: 'approve' | 'reject',
     label: string
   ) => {
-    setActionLoadingId(item.id);
+    const itemId = String(item.id);
+    setActionLoadingId(itemId);
     try {
-      await adminService.actionApproval(item.id, action);
-      setApprovals((prev) => prev.filter((a) => a.id !== item.id));
+      await adminService.actionApproval(itemId, action);
+      setApprovals((prev) => prev.filter((a) => String(a.id) !== itemId));
       Alert.alert(
         action === 'approve' ? '✔️ Acción Ejecutada' : '❌ Petición Rechazada/Retenida',
         `Se ha procesado exitosamente: "${label}"`
@@ -147,6 +166,18 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
     });
   };
 
+  const handleOpenGpsLocation = (signal: DriverSosSignal) => {
+    const url =
+      signal.maps_url ||
+      (signal.latitude != null && signal.longitude != null
+        ? `https://maps.google.com/?q=${signal.latitude},${signal.longitude}`
+        : null);
+    if (!url) return;
+    Linking.openURL(url).catch(() => {
+      Alert.alert('Error', 'No se pudo abrir Google Maps.');
+    });
+  };
+
   const handleToggleUserStatus = async (targetUser: OperationalUserItem) => {
     const nextStatus = !targetUser.is_active;
     const actionWord = nextStatus ? 'REACTIVAR' : 'SUSPENDER ACCESO A';
@@ -161,9 +192,9 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
           style: nextStatus ? 'default' : 'destructive',
           onPress: async () => {
             try {
-              const updated = await adminService.toggleUserEmergencyStatus(targetUser.id);
+              const updated = await adminService.toggleUserEmergencyStatus(targetUser);
               setUsers((prev) =>
-                prev.map((u) => (u.id === targetUser.id ? { ...u, is_active: updated.is_active } : u))
+                prev.map((u) => (u.id === targetUser.id ? updated : u))
               );
               Alert.alert(
                 updated.is_active ? '🟢 Usuario Activo' : '🔴 ACCESO SUSPENDIDO',
@@ -178,10 +209,10 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
     );
   };
 
-  const adminFullName = user?.name?.trim() ? user.name : 'María Camila Palechor';
-  const routesCompleted = data?.kpis?.routes_completed ?? 4;
-  const routesTotal = data?.kpis?.routes_total ?? 5;
-  const routePercent = Math.min(100, Math.round((routesCompleted / Math.max(1, routesTotal)) * 100));
+  const adminFullName = user?.name?.trim() || 'Administrador';
+  const routesCompleted = data?.kpis?.routes_completed ?? 0;
+  const routesTotal = data?.kpis?.routes_total ?? 0;
+  const routePercent = routesTotal > 0 ? Math.min(100, Math.round((routesCompleted / routesTotal) * 100)) : 0;
 
   return (
     <Screen edges={['top']}>
@@ -198,12 +229,18 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.adminHeaderCard}>
+          <ExecutiveGradient variant="deep" />
           <View style={styles.adminHeaderTop}>
             <View style={styles.adminAvatarBox}>
-              <Ionicons color="#10B981" name="shield-checkmark" size={28} />
+              <Ionicons color="#93C5FD" name="shield-checkmark" size={28} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text numberOfLines={1} style={styles.adminHeaderName}>
+              <Text
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                numberOfLines={1}
+                style={styles.adminHeaderName}
+              >
                 {adminFullName}
               </Text>
               <Text style={styles.adminHeaderRole}>
@@ -216,12 +253,31 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
             </View>
           </View>
           <View style={styles.adminHeaderBottom}>
-            <Ionicons color="#94A3B8" name="hardware-chip-outline" size={14} />
+            <Ionicons color="#BFDBFE" name="hardware-chip-outline" size={14} />
             <Text style={styles.adminHeaderTagline}>
               Centro de Mando Gerencial · Control Móvil de Respuesta Rápida
             </Text>
           </View>
         </View>
+
+        {error ? (
+          <View style={styles.adminErrorBanner}>
+            <Ionicons color={colors.danger} name="cloud-offline-outline" size={20} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.adminErrorTitle}>Sin conexión con el servidor</Text>
+              <Text style={styles.adminErrorSub}>{error}</Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                setLoading(true);
+                onRefresh();
+              }}
+              style={styles.adminRetryBtn}
+            >
+              <Text style={styles.adminRetryBtnText}>Reintentar</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {loading ? (
           <View style={styles.loadingBox}>
@@ -231,28 +287,28 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
         ) : (
           <>
             <View style={styles.sectionHeaderBox}>
-              <Ionicons color="#38BDF8" name="speedometer-outline" size={18} />
+              <Ionicons color={colors.primary} name="speedometer-outline" size={18} />
               <Text style={styles.sectionHeaderTitle}>TERMÓMETRO FINANCIERO & OPERATIVO</Text>
             </View>
 
             <View style={styles.financialCardsCol}>
               <View style={[styles.cmdCard, styles.cmdCardCash]}>
                 <View style={styles.cmdCardHead}>
-                  <View style={[styles.cmdIconBox, { backgroundColor: 'rgba(16, 185, 129, 0.2)' }]}>
-                    <Ionicons color="#10B981" name="cash" size={24} />
+                  <View style={[styles.cmdIconBox, { backgroundColor: colors.successSoft, borderColor: colors.successBorder }]}>
+                    <Ionicons color={colors.success} name="cash" size={22} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.cmdCardLabel, { color: '#10B981' }]}>
+                    <Text style={[styles.cmdCardLabel, { color: '#047857' }]}>
                       EFECTIVO TOTAL RECAUDADO EN CALLE
                     </Text>
                     <Text style={styles.cmdCardSub}>Sincronizado con cobros de repartidores</Text>
                   </View>
                 </View>
                 <Text style={styles.cmdCardAmount}>
-                  {formatMoney(data?.kpis?.cash_in_street ?? 2840000)}
+                  {formatMoney(data?.kpis?.cash_in_street ?? 0)}
                 </Text>
                 <View style={styles.cmdCardFoot}>
-                  <Ionicons color="#10B981" name="checkmark-done-circle" size={15} />
+                  <Ionicons color={colors.success} name="checkmark-done-circle" size={15} />
                   <Text style={styles.cmdCardFootText}>
                     Dinero físico conciliado y en tránsito en ruta
                   </Text>
@@ -261,11 +317,11 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
 
               <View style={[styles.cmdCard, styles.cmdCardRoutes]}>
                 <View style={styles.cmdCardHead}>
-                  <View style={[styles.cmdIconBox, { backgroundColor: 'rgba(56, 189, 248, 0.2)' }]}>
-                    <Ionicons color="#38BDF8" name="navigate" size={24} />
+                  <View style={[styles.cmdIconBox, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                    <Ionicons color={colors.primary} name="navigate" size={22} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.cmdCardLabel, { color: '#38BDF8' }]}>
+                    <Text style={[styles.cmdCardLabel, { color: colors.primary }]}>
                       AVANCE GLOBAL DE RUTAS
                     </Text>
                     <Text style={styles.cmdCardSub}>
@@ -278,34 +334,36 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
                 </View>
 
                 <View style={styles.progressBarTrack}>
-                  <View style={[styles.progressBarFill, { width: `${routePercent}%` }]} />
+                  <View style={[styles.progressBarFill, { width: `${routePercent}%` }]}>
+                    <ExecutiveGradient variant="progress" />
+                  </View>
                 </View>
 
                 <View style={styles.cmdCardFoot}>
-                  <Ionicons color="#38BDF8" name="trail-sign-outline" size={15} />
+                  <Ionicons color={colors.primary} name="trail-sign-outline" size={15} />
                   <Text style={styles.cmdCardFootText}>
-                    4 rutas cerradas · 1 vehículo completando entregas
+                    {routesCompleted} rutas cerradas · {Math.max(0, routesTotal - routesCompleted)} pendiente(s)/en curso
                   </Text>
                 </View>
               </View>
 
               <View style={[styles.cmdCard, styles.cmdCardInventory]}>
                 <View style={styles.cmdCardHead}>
-                  <View style={[styles.cmdIconBox, { backgroundColor: 'rgba(129, 140, 248, 0.2)' }]}>
-                    <Ionicons color="#818CF8" name="cube" size={24} />
+                  <View style={[styles.cmdIconBox, { backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' }]}>
+                    <Ionicons color="#4338CA" name="cube" size={22} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.cmdCardLabel, { color: '#818CF8' }]}>
+                    <Text style={[styles.cmdCardLabel, { color: '#4338CA' }]}>
                       CAPITAL ACTIVO EN BODEGA
                     </Text>
                     <Text style={styles.cmdCardSub}>Valoración ponderada de existencias físicas</Text>
                   </View>
                 </View>
                 <Text style={styles.cmdCardAmount}>
-                  {formatMoney(data?.kpis?.inventory_value ?? 14250000)}
+                  {formatMoney(data?.kpis?.inventory_value ?? 0)}
                 </Text>
                 <View style={styles.cmdCardFoot}>
-                  <Ionicons color="#818CF8" name="layers-outline" size={15} />
+                  <Ionicons color="#4338CA" name="layers-outline" size={15} />
                   <Text style={styles.cmdCardFootText}>
                     Materia prima + producto terminado valorizado
                   </Text>
@@ -314,7 +372,7 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
             </View>
 
             <View style={styles.sectionHeaderBox}>
-              <Ionicons color="#F59E0B" name="flash" size={18} />
+              <Ionicons color={colors.warning} name="flash" size={18} />
               <Text style={styles.sectionHeaderTitle}>
                 APROBACIONES EN CALIENTE (RESPUESTA INMEDIATA)
               </Text>
@@ -327,7 +385,7 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
 
             {approvals.length === 0 ? (
               <View style={styles.emptyApprovalsCard}>
-                <Ionicons color="#10B981" name="checkmark-circle" size={32} />
+                <Ionicons color={colors.success} name="checkmark-circle" size={32} />
                 <Text style={styles.emptyApprovalsTitle}>Sin peticiones pendientes</Text>
                 <Text style={styles.emptyApprovalsSub}>
                   No hay mermas críticas, excepciones de crédito ni anulaciones retenidas.
@@ -336,7 +394,8 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
             ) : (
               <View style={{ gap: spacing.md }}>
                 {approvals.map((item) => {
-                  const isBusy = actionLoadingId === item.id;
+                  const approvalId = String(item.id);
+                  const isBusy = actionLoadingId === approvalId;
                   const isWaste = item.event_type === 'HIGH_VALUE_WASTE';
                   const isCredit = item.event_type === 'CREDIT_LIMIT_EXCEEDED';
                   const isCancel = item.event_type === 'INVOICE_CANCELLATION';
@@ -344,29 +403,37 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
                   let approveText = '✔️ Aprobar';
                   let rejectText = '❌ Rechazar';
                   let badgeLabel = 'SOLICITUD';
-                  let badgeColor = '#38BDF8';
+                  let badgeColor: string = colors.primary;
+                  let badgeBg: string = colors.primarySoft;
+                  let badgeBorder: string = colors.primaryBorder;
 
                   if (isWaste) {
                     approveText = '✔️ Aprobar Baja';
                     rejectText = '❌ Retener para Auditoría';
                     badgeLabel = 'MERMA DE ALTO VALOR';
-                    badgeColor = '#EF4444';
+                    badgeColor = colors.dangerDark;
+                    badgeBg = colors.dangerSoft;
+                    badgeBorder = colors.dangerBorder;
                   } else if (isCredit) {
                     approveText = '✔️ Autorizar Crédito';
                     rejectText = '❌ Rechazar Crédito';
                     badgeLabel = 'EXCEPCIÓN DE RUTA: CRÉDITO';
-                    badgeColor = '#F59E0B';
+                    badgeColor = '#B45309';
+                    badgeBg = colors.warningSoft;
+                    badgeBorder = colors.warningBorder;
                   } else if (isCancel) {
                     approveText = '✔️ Autorizar Anulación';
                     rejectText = '❌ Exigir Entrega';
                     badgeLabel = 'EXCEPCIÓN EN RUTA: ANULACIÓN';
-                    badgeColor = '#EC4899';
+                    badgeColor = '#BE185D';
+                    badgeBg = '#FDF2F8';
+                    badgeBorder = '#FBCFE8';
                   }
 
                   return (
-                    <View key={item.id} style={styles.approvalHotCard}>
+                    <View key={String(item.id)} style={styles.approvalHotCard}>
                       <View style={styles.approvalHotHead}>
-                        <View style={[styles.approvalTypeBadge, { backgroundColor: `${badgeColor}22`, borderColor: badgeColor }]}>
+                        <View style={[styles.approvalTypeBadge, { backgroundColor: badgeBg, borderColor: badgeBorder }]}>
                           <Text style={[styles.approvalTypeBadgeText, { color: badgeColor }]}>
                             {badgeLabel}
                           </Text>
@@ -386,12 +453,12 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
 
                       <View style={styles.approvalHotMetaRow}>
                         <View style={styles.approvalMetaItem}>
-                          <Ionicons color="#94A3B8" name="person-outline" size={13} />
+                          <Ionicons color={colors.textMuted} name="person-outline" size={13} />
                           <Text style={styles.approvalMetaText}>{item.requester_name}</Text>
                         </View>
                         {item.amount && item.amount > 0 ? (
                           <View style={styles.approvalMetaItem}>
-                            <Ionicons color="#F59E0B" name="pricetag-outline" size={13} />
+                            <Ionicons color="#B45309" name="pricetag-outline" size={13} />
                             <Text style={styles.approvalMetaAmount}>{formatMoney(item.amount)}</Text>
                           </View>
                         ) : null}
@@ -409,7 +476,7 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
                           onPress={() => handleApprovalAction(item, 'reject', rejectText)}
                         >
                           {isBusy ? (
-                            <ActivityIndicator color="#EF4444" size="small" />
+                            <ActivityIndicator color={colors.dangerDark} size="small" />
                           ) : (
                             <Text style={styles.giantActionRejectText}>{rejectText}</Text>
                           )}
@@ -439,15 +506,15 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
             )}
 
             <View style={styles.sectionHeaderBox}>
-              <Ionicons color="#EF4444" name="shield-outline" size={18} />
-              <Text style={[styles.sectionHeaderTitle, { color: '#EF4444' }]}>
+              <Ionicons color={colors.danger} name="shield-outline" size={18} />
+              <Text style={[styles.sectionHeaderTitle, { color: colors.dangerDark }]}>
                 PANEL DE ALERTAS ROJAS & SEGURIDAD (S.O.S.)
               </Text>
             </View>
 
             <View style={styles.sosBlock}>
               <View style={styles.sosBlockHead}>
-                <Ionicons color="#EF4444" name="alert-circle" size={18} />
+                <Ionicons color={colors.danger} name="alert-circle" size={18} />
                 <Text style={styles.sosBlockTitle}>Quiebres de Stock Crítico (0 unidades/kg)</Text>
               </View>
               <Text style={styles.sosBlockSub}>
@@ -455,28 +522,33 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
               </Text>
 
               <View style={{ gap: spacing.sm, marginTop: spacing.xs }}>
-                {depletions.map((dep) => (
-                  <View key={dep.id} style={styles.depletionCard}>
-                    <View style={styles.depletionIconBox}>
-                      <Ionicons color="#EF4444" name="close-circle" size={20} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.depletionName}>{dep.name}</Text>
-                      <Text style={styles.depletionSub}>
-                        Stock actual: <Text style={styles.zeroStock}>{dep.current_stock} {dep.unit}</Text> · Afecta {dep.affected_orders} Órdenes ({dep.criticality === 'CRITICAL' ? '¡Crítico!' : 'Riesgo alto'})
-                      </Text>
-                    </View>
-                    <View style={styles.urgentBadge}>
-                      <Text style={styles.urgentBadgeText}>0 {dep.unit}</Text>
-                    </View>
+                {depletions.length === 0 ? (
+                  <View style={styles.emptySosBox}>
+                    <Ionicons color={colors.success} name="checkmark-done" size={20} />
+                    <Text style={styles.emptySosText}>Sin quiebres de stock en MySQL</Text>
                   </View>
-                ))}
+                ) : (
+                  depletions.map((dep) => (
+                    <View key={dep.id} style={styles.depletionCard}>
+                      <View style={styles.depletionIconBox}>
+                        <Ionicons color={colors.danger} name="close-circle" size={20} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.depletionName}>{dep.name}</Text>
+                        <Text style={styles.depletionSub}>{dep.message}</Text>
+                      </View>
+                      <View style={styles.urgentBadge}>
+                        <Text style={styles.urgentBadgeText}>0 STOCK</Text>
+                      </View>
+                    </View>
+                  ))
+                )}
               </View>
             </View>
 
             <View style={styles.sosBlock}>
               <View style={styles.sosBlockHead}>
-                <Ionicons color="#EF4444" name="warning" size={18} />
+                <Ionicons color={colors.danger} name="warning" size={18} />
                 <Text style={styles.sosBlockTitle}>Alertas S.O.S. en Carretera</Text>
                 {sosSignals.length > 0 ? (
                   <View style={styles.sosCountBadge}>
@@ -487,38 +559,62 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
 
               {sosSignals.length === 0 ? (
                 <View style={styles.emptySosBox}>
-                  <Ionicons color="#10B981" name="checkmark-done" size={24} />
+                  <Ionicons color={colors.success} name="checkmark-done" size={24} />
                   <Text style={styles.emptySosText}>No hay emergencias de conductores en curso</Text>
                 </View>
               ) : (
                 <View style={{ gap: spacing.sm, marginTop: spacing.xs }}>
                   {sosSignals.map((sig) => {
                     const isBusy = actionLoadingId === `sos-${sig.id}`;
+                    const hasGps = Boolean(
+                      sig.maps_url || (sig.latitude != null && sig.longitude != null),
+                    );
+                    const formattedTime = sig.created_at
+                      ? new Date(sig.created_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : 'Activa';
+
                     return (
                       <View key={sig.id} style={styles.sosSignalCard}>
                         <View style={styles.sosSignalHead}>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.sosSignalDriver}>
-                              🚨 {sig.driver_name} · <Text style={{ color: '#38BDF8' }}>{sig.vehicle}</Text>
+                              🚨 {sig.driver_name}
                             </Text>
-                            <Text style={styles.sosSignalLocation}>📍 {sig.location}</Text>
+                            <Text style={styles.sosSignalLocation}>
+                              {sig.title} · {sig.affected_entity}
+                            </Text>
                           </View>
-                          <Text style={styles.sosSignalTime}>{sig.timestamp}</Text>
+                          <Text style={styles.sosSignalTime}>{formattedTime}</Text>
                         </View>
 
                         <View style={styles.sosReasonBox}>
                           <Text style={styles.sosReasonLabel}>Motivo Reportado:</Text>
-                          <Text style={styles.sosReasonText}>{sig.reason}</Text>
+                          <Text style={styles.sosReasonText}>{sig.message}</Text>
                         </View>
 
                         <View style={styles.sosActionRow}>
-                          <Pressable
-                            style={styles.sosCallBtn}
-                            onPress={() => handleCallDriver(sig.phone)}
-                          >
-                            <Ionicons color="#FFFFFF" name="call" size={15} />
-                            <Text style={styles.sosCallBtnText}>Llamar ({sig.phone})</Text>
-                          </Pressable>
+                          {hasGps ? (
+                            <Pressable
+                              style={styles.sosMapBtn}
+                              onPress={() => handleOpenGpsLocation(sig)}
+                            >
+                              <Ionicons color={colors.primary} name="location" size={15} />
+                              <Text style={styles.sosMapBtnText}>Ver Ubicación GPS</Text>
+                            </Pressable>
+                          ) : null}
+
+                          {sig.phone ? (
+                            <Pressable
+                              style={styles.sosCallBtn}
+                              onPress={() => handleCallDriver(sig.phone!)}
+                            >
+                              <Ionicons color="#FFFFFF" name="call" size={15} />
+                              <Text style={styles.sosCallBtnText}>Llamar</Text>
+                            </Pressable>
+                          ) : null}
 
                           <Pressable
                             disabled={isBusy}
@@ -526,10 +622,10 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
                             onPress={() => handleResolveSos(sig)}
                           >
                             {isBusy ? (
-                              <ActivityIndicator color="#10B981" size="small" />
+                              <ActivityIndicator color={colors.success} size="small" />
                             ) : (
                               <>
-                                <Ionicons color="#10B981" name="checkmark" size={15} />
+                                <Ionicons color="#047857" name="checkmark" size={15} />
                                 <Text style={styles.sosResolveBtnText}>Atendida</Text>
                               </>
                             )}
@@ -544,7 +640,7 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
 
             <View style={styles.sosBlock}>
               <View style={styles.sosBlockHead}>
-                <Ionicons color="#F59E0B" name="power" size={18} />
+                <Ionicons color={colors.warning} name="power" size={18} />
                 <Text style={styles.sosBlockTitle}>Switch de Emergencia · Bloqueo de Acceso</Text>
               </View>
               <Text style={styles.sosBlockSub}>
@@ -573,7 +669,7 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
                             <Text
                               style={[
                                 styles.userStatusPillText,
-                                u.is_active ? { color: '#10B981' } : { color: '#EF4444' },
+                                u.is_active ? { color: '#047857' } : { color: colors.dangerDark },
                               ]}
                             >
                               {u.is_active ? 'ACTIVO' : 'SUSPENDIDO'}
@@ -587,8 +683,8 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
 
                       <Switch
                         disabled={false}
-                        thumbColor={u.is_active ? '#10B981' : '#EF4444'}
-                        trackColor={{ false: '#3B1818', true: '#0E3A28' }}
+                        thumbColor={u.is_active ? colors.success : colors.danger}
+                        trackColor={{ false: colors.dangerBorder, true: colors.successBorder }}
                         value={u.is_active}
                         onValueChange={() => handleToggleUserStatus(u)}
                       />
@@ -609,15 +705,32 @@ function AdminFinancialHomeScreen({ user }: { user: User | null }) {
 function WarehouseActionHubScreen({ user }: { user: User | null }) {
   const [hubData, setHubData] = useState<WarehouseHubData | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadHub = useCallback(async () => {
+    try {
+      const res = await warehouseService.getHub();
+      setError(null);
+      setHubData(res);
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
     warehouseService
       .getHub()
       .then((res) => {
-        if (active) setHubData(res);
+        if (!active) return;
+        setError(null);
+        setHubData(res);
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (active) setError(getApiErrorMessage(err));
+      });
 
     return () => {
       active = false;
@@ -626,14 +739,11 @@ function WarehouseActionHubScreen({ user }: { user: User | null }) {
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
-    warehouseService
-      .getHub()
-      .then((res) => setHubData(res))
-      .catch(() => undefined)
-      .finally(() => setRefreshing(false));
-  }, []);
+    void loadHub();
+  }, [loadHub]);
 
   const firstName = user?.name?.split(' ')[0] ?? 'Auxiliar';
+  const pickingsCount = hubData?.counts?.pickings ?? 0;
 
   return (
     <Screen edges={['top']}>
@@ -641,10 +751,10 @@ function WarehouseActionHubScreen({ user }: { user: User | null }) {
         contentContainerStyle={styles.warehouseScroll}
         refreshControl={
           <RefreshControl
-            colors={['#10B981']}
+            colors={[colors.primary]}
             onRefresh={onRefresh}
             refreshing={refreshing}
-            tintColor="#10B981"
+            tintColor={colors.primary}
           />
         }
         showsVerticalScrollIndicator={false}
@@ -652,13 +762,28 @@ function WarehouseActionHubScreen({ user }: { user: User | null }) {
         <View style={styles.whHeader}>
           <View style={{ flex: 1 }}>
             <Text style={styles.whGreeting}>Hola, {firstName}</Text>
-            <Text style={styles.whSub}>Muelle Principal · Turno Bodega Activo</Text>
+            <Text style={styles.whSub}>
+              {hubData?.operator?.dock ?? 'Muelle Principal'} · {hubData?.operator?.shift ?? 'Turno Bodega Activo'}
+            </Text>
           </View>
           <View style={styles.whRoleBadge}>
-            <Ionicons color="#38BDF8" name="cube" size={16} />
+            <Ionicons color={colors.primary} name="cube" size={16} />
             <Text style={styles.whRoleText}>BODEGA</Text>
           </View>
         </View>
+
+        {error ? (
+          <View style={styles.adminErrorBanner}>
+            <Ionicons color={colors.danger} name="cloud-offline-outline" size={20} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.adminErrorTitle}>Sin conexión con la base de datos</Text>
+              <Text style={styles.adminErrorSub}>{error}</Text>
+            </View>
+            <Pressable onPress={onRefresh} style={styles.adminRetryBtn}>
+              <Text style={styles.adminRetryBtnText}>Reintentar</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <View style={styles.whButtonsContainer}>
           <Pressable
@@ -669,16 +794,17 @@ function WarehouseActionHubScreen({ user }: { user: User | null }) {
               pressed && styles.whGiantBtnPressed,
             ]}
           >
+            <ExecutiveGradient variant="bright" />
             <View style={styles.whBtnContent}>
               <View style={[styles.whBtnIconBox, { backgroundColor: '#1E3A8A' }]}>
-                <Ionicons color="#60A5FA" name="cube" size={36} />
+                <Ionicons color="#93C5FD" name="cube" size={34} />
               </View>
               <View style={{ flex: 1 }}>
                 <View style={styles.whBtnTopRow}>
                   <Text style={styles.whBtnTitle}>📦 ALISTAMIENTO</Text>
                   <View style={styles.whBadgeBlue}>
                     <Text style={styles.whBadgeBlueText}>
-                      {hubData?.counts?.pickings ?? 3} Pedidos
+                      {pickingsCount} {pickingsCount === 1 ? 'Pedido' : 'Pedidos'}
                     </Text>
                   </View>
                 </View>
@@ -697,9 +823,10 @@ function WarehouseActionHubScreen({ user }: { user: User | null }) {
               pressed && styles.whGiantBtnPressed,
             ]}
           >
+            <ExecutiveGradient variant="deep" />
             <View style={styles.whBtnContent}>
-              <View style={[styles.whBtnIconBox, { backgroundColor: '#78350F' }]}>
-                <Ionicons color="#FBBF24" name="clipboard" size={36} />
+              <View style={[styles.whBtnIconBox, { backgroundColor: '#173A6B' }]}>
+                <Ionicons color="#93C5FD" name="clipboard" size={34} />
               </View>
               <View style={{ flex: 1 }}>
                 <View style={styles.whBtnTopRow}>
@@ -722,7 +849,72 @@ function WarehouseActionHubScreen({ user }: { user: User | null }) {
   );
 }
 
+function pickActiveDriverRoute(routes: DeliveryRoute[]): DeliveryRoute | null {
+  if (!Array.isArray(routes) || routes.length === 0) return null;
+
+  const inProgress = routes.find((r) => r.status === 'in_progress');
+  if (inProgress) return inProgress;
+
+  const pending = routes.find((r) => r.status === 'pending');
+  if (pending) return pending;
+
+  const completed = routes
+    .filter((r) => r.status === 'completed')
+    .sort((a, b) => Number(b.id) - Number(a.id));
+  return completed[0] ?? routes[0] ?? null;
+}
+
+function filterOrdersForRoute(route: DeliveryRoute | null, pool: DeliveryOrder[]): DeliveryOrder[] {
+  if (!route) return [];
+
+  const stops = Array.isArray(route.stops) ? route.stops : [];
+  const stopOrderIndex = new Map<number, number>();
+  stops.forEach((stop, idx) => {
+    stopOrderIndex.set(Number(stop.order_id), idx);
+  });
+
+  const matchedById = new Map<number, DeliveryOrder>();
+  pool.forEach((order) => {
+    const orderRouteId = order.route_id ?? order.route?.id ?? null;
+    if (Number(orderRouteId) === Number(route.id) || stopOrderIndex.has(Number(order.id))) {
+      matchedById.set(Number(order.id), order);
+    }
+  });
+
+  stops.forEach((stop) => {
+    const stopOrderId = Number(stop.order_id);
+    if (!matchedById.has(stopOrderId)) {
+      const stopAny = stop as any;
+      matchedById.set(
+        stopOrderId,
+        offlineService.normalizeOrder({
+          ...stopAny,
+          id: stopOrderId,
+          route_id: route.id,
+          delivery_zone: stopAny.delivery_zone ?? route.delivery_zone,
+          route: {
+            id: route.id,
+            route_code: route.route_code,
+            delivery_zone: route.delivery_zone,
+            destination: route.destination,
+          },
+        }),
+      );
+    }
+  });
+
+  return Array.from(matchedById.values()).sort((a, b) => {
+    const idxA = stopOrderIndex.get(Number(a.id));
+    const idxB = stopOrderIndex.get(Number(b.id));
+    if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+    if (idxA !== undefined) return -1;
+    if (idxB !== undefined) return 1;
+    return Number(a.id) - Number(b.id);
+  });
+}
+
 function DriverHomeScreen({ user }: { user: User | null }) {
+  const [activeRoute, setActiveRoute] = useState<DeliveryRoute | null>(null);
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
   const [cashTally, setCashTally] = useState<number>(0);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
@@ -733,20 +925,46 @@ function DriverHomeScreen({ user }: { user: User | null }) {
 
   const loadData = useCallback(async () => {
     try {
-      const localOrders = await offlineService.getOrders();
-      const localCash = await offlineService.getCashTally();
-      const pendingCount = await offlineService.getPendingCount();
+      const [cachedRoute, localOrders, outbox, pendingCount] = await Promise.all([
+        offlineService.getActiveRoute(),
+        offlineService.getOrders(),
+        offlineService.getOutbox(),
+        offlineService.getPendingCount(),
+      ]);
 
-      setOrders(localOrders);
-      setCashTally(localCash);
+      const localRouteOrders = filterOrdersForRoute(cachedRoute, localOrders);
+      setActiveRoute(cachedRoute);
+      setOrders(localRouteOrders);
+      setCashTally(offlineService.computeLiveCashTally(localRouteOrders, outbox));
       setPendingSyncCount(pendingCount);
 
       try {
-        const result = await deliveryService.getOrders();
-        if (result?.orders && result.orders.length > 0) {
-          await offlineService.saveOrders(result.orders);
-          setOrders(result.orders);
-        }
+        const [routesResult, ordersResult] = await Promise.all([
+          deliveryService.getRoutes(),
+          deliveryService.getOrders(),
+        ]);
+
+        const pickedRoute = pickActiveDriverRoute(routesResult.routes ?? []);
+        await offlineService.saveActiveRoute(pickedRoute);
+
+        const remoteOrders = ordersResult.orders ?? [];
+        const mergedPool = filterOrdersForRoute(pickedRoute, remoteOrders);
+        const remoteById = new Map(remoteOrders.map((o) => [Number(o.id), o]));
+        const extraFromStops = mergedPool.filter((o) => !remoteById.has(Number(o.id)));
+
+        await offlineService.saveOrders([...remoteOrders, ...extraFromStops]);
+
+        const [syncedOrders, freshOutbox, freshPending] = await Promise.all([
+          offlineService.getOrders(),
+          offlineService.getOutbox(),
+          offlineService.getPendingCount(),
+        ]);
+
+        const activeRouteOrders = filterOrdersForRoute(pickedRoute, syncedOrders);
+        setActiveRoute(pickedRoute);
+        setOrders(activeRouteOrders);
+        setCashTally(offlineService.computeLiveCashTally(activeRouteOrders, freshOutbox));
+        setPendingSyncCount(freshPending);
       } catch {
       }
     } finally {
@@ -754,14 +972,6 @@ function DriverHomeScreen({ user }: { user: User | null }) {
       setRefreshing(false);
     }
   }, []);
-
-  useEffect(() => {
-    loadData();
-    const unsubscribe = offlineService.subscribe(() => {
-      void loadData();
-    });
-    return unsubscribe;
-  }, [loadData]);
 
   const handleManualSync = useCallback(async () => {
     setSyncing(true);
@@ -774,34 +984,61 @@ function DriverHomeScreen({ user }: { user: User | null }) {
     }
   }, []);
 
+  useEffect(() => {
+    void loadData();
+    const unsubscribe = offlineService.subscribe(() => {
+      void loadData();
+    });
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void offlineService.syncOutbox().then(() => loadData());
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      appStateSub.remove();
+    };
+  }, [loadData]);
+
   const onRefresh = useCallback(() => {
     setRefreshing(true);
-    void loadData();
-    void handleManualSync();
+    void handleManualSync().finally(() => {
+      void loadData();
+    });
   }, [loadData, handleManualSync]);
 
   const openWaze = (order: DeliveryOrder) => {
-    const lat = order.latitude ?? 6.2088;
-    const lng = order.longitude ?? -75.5658;
-    const query = encodeURIComponent(order.destination ?? order.client_name ?? '');
+    const lat = order.latitude;
+    const lng = order.longitude;
+    const rawAddress = order.destination ?? order.client_name ?? 'Centro';
+    const popayanQuery = encodeURIComponent(`${rawAddress}, Popayán, Cauca, Colombia`);
 
-    const wazeUrl = `waze://?ll=${lat},${lng}&navigate=yes`;
-    const mapsUrl =
-      Platform.OS === 'ios'
-        ? `maps://?daddr=${lat},${lng}`
-        : `geo:${lat},${lng}?q=${lat},${lng}(${query})`;
+    if (lat != null && lng != null) {
+      const wazeUrl = `waze://?ll=${lat},${lng}&navigate=yes`;
+      const mapsUrl =
+        Platform.OS === 'ios'
+          ? `maps://?daddr=${lat},${lng}`
+          : `geo:${lat},${lng}?q=${lat},${lng}(${popayanQuery})`;
 
-    Linking.canOpenURL(wazeUrl)
-      .then((supported) => {
-        if (supported) {
-          return Linking.openURL(wazeUrl);
-        }
-        return Linking.openURL(mapsUrl);
-      })
+      Linking.canOpenURL(wazeUrl)
+        .then((supported) => (supported ? Linking.openURL(wazeUrl) : Linking.openURL(mapsUrl)))
+        .catch(() => {
+          Linking.openURL(
+            `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
+          ).catch(() => undefined);
+        });
+      return;
+    }
+
+    const wazeTextUrl = `waze://?q=${popayanQuery}&navigate=yes`;
+    const webMapsUrl = `https://www.google.com/maps/search/?api=1&query=${popayanQuery}`;
+
+    Linking.canOpenURL(wazeTextUrl)
+      .then((supported) => (supported ? Linking.openURL(wazeTextUrl) : Linking.openURL(webMapsUrl)))
       .catch(() => {
-        Linking.openURL(
-          `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
-        ).catch(() => undefined);
+        Linking.openURL(webMapsUrl).catch(() => undefined);
       });
   };
 
@@ -819,6 +1056,9 @@ function DriverHomeScreen({ user }: { user: User | null }) {
   const progressPercent = totalOrders > 0 ? Math.round((completedOrders / totalOrders) * 100) : 0;
 
   const firstName = user?.name?.split(' ')[0] ?? 'Conductor';
+  const activeRouteSubtitle = activeRoute
+    ? `Ruta Activa: ${activeRoute.route_code} · ${activeRoute.delivery_zone || 'Centro'}`
+    : 'Sin ruta activa asignada';
 
   return (
     <Screen edges={['top']}>
@@ -830,7 +1070,7 @@ function DriverHomeScreen({ user }: { user: User | null }) {
       >
         <View style={styles.syncBannerLeft}>
           <Ionicons
-            color={pendingSyncCount > 0 ? '#F59E0B' : '#10B981'}
+            color={pendingSyncCount > 0 ? '#B45309' : colors.success}
             name={pendingSyncCount > 0 ? 'cloud-offline' : 'cloud-done'}
             size={18}
           />
@@ -868,9 +1108,11 @@ function DriverHomeScreen({ user }: { user: User | null }) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <View>
+          <View style={{ flex: 1, paddingRight: spacing.sm }}>
             <Text style={styles.greeting}>Hola, {firstName}</Text>
-            <Text style={styles.routeLabel}>Ruta Activa: Centro - Sur</Text>
+            <Text adjustsFontSizeToFit minimumFontScale={0.85} numberOfLines={2} style={styles.routeLabel}>
+              {activeRouteSubtitle}
+            </Text>
           </View>
           <View style={styles.driverBadge}>
             <Ionicons color={colors.primary} name="shield-checkmark" size={16} />
@@ -879,9 +1121,10 @@ function DriverHomeScreen({ user }: { user: User | null }) {
         </View>
 
         <View style={styles.cashCard}>
+          <ExecutiveGradient variant="deep" />
           <View style={styles.cashTopRow}>
             <View style={styles.cashIconBox}>
-              <Ionicons color="#10B981" name="wallet" size={28} />
+              <Ionicons color="#34D399" name="wallet" size={26} />
             </View>
             <View style={styles.cashTitleBox}>
               <Text style={styles.cashLabel}>ARQUEO DE BOLSILLO</Text>
@@ -892,12 +1135,14 @@ function DriverHomeScreen({ user }: { user: User | null }) {
           </View>
 
           <View style={styles.cashAmountBox}>
-            <Text style={styles.cashAmount}>{formatMoney(cashTally)}</Text>
+            <Text adjustsFontSizeToFit minimumFontScale={0.75} numberOfLines={1} style={styles.cashAmount}>
+              {formatMoney(cashTally)}
+            </Text>
           </View>
 
           <View style={styles.cashFooter}>
             <View style={styles.cashTipRow}>
-              <Ionicons color="#10B981" name="checkmark-circle" size={16} />
+              <Ionicons color="#34D399" name="checkmark-circle" size={16} />
               <Text style={styles.cashTip}>
                 Cuadre instantáneo en cangurera al volver a base
               </Text>
@@ -924,7 +1169,9 @@ function DriverHomeScreen({ user }: { user: User | null }) {
                 styles.progressBarFill,
                 { width: `${Math.min(progressPercent, 100)}%` },
               ]}
-            />
+            >
+              <ExecutiveGradient variant="progress" />
+            </View>
           </View>
 
           <View style={styles.statsRow}>
@@ -961,6 +1208,14 @@ function DriverHomeScreen({ user }: { user: User | null }) {
             <ActivityIndicator color={colors.primary} size="large" />
             <Text style={styles.loadingText}>Cargando ruta de hoy…</Text>
           </View>
+        ) : orders.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon="navigate-outline"
+              title="Sin entregas asignadas"
+              message="Cuando el Supervisor Logístico libere pedidos a tu ruta, aparecerán aquí automáticamente."
+            />
+          </Card>
         ) : (
           orders.map((order, index) => {
             const isDelivered = order.status === 'delivered';
@@ -1017,7 +1272,7 @@ function DriverHomeScreen({ user }: { user: User | null }) {
                       }}
                       style={styles.wazeSmallButton}
                     >
-                      <Ionicons color="#38BDF8" name="navigate" size={16} />
+                      <Ionicons color={colors.primary} name="navigate" size={16} />
                       <Text style={styles.wazeSmallText}>Waze</Text>
                     </Pressable>
 
@@ -1033,10 +1288,10 @@ function DriverHomeScreen({ user }: { user: User | null }) {
                           isDelivered ? styles.openDetailTextDelivered : styles.openDetailTextPending,
                         ]}
                       >
-                        {isDelivered ? 'Ver Remisión' : 'Entregar >'}
+                        {isDelivered ? 'Ver Remisión' : 'Entregar'}
                       </Text>
                       <Ionicons
-                        color={isDelivered ? '#94A3B8' : '#FFFFFF'}
+                        color={isDelivered ? colors.textSecondary : '#FFFFFF'}
                         name={isDelivered ? 'document-text-outline' : 'chevron-forward'}
                         size={16}
                       />
@@ -1048,7 +1303,7 @@ function DriverHomeScreen({ user }: { user: User | null }) {
           })
         )}
 
-        <View style={{ height: 90 }} />
+        <View style={{ height: 130 }} />
       </ScrollView>
 
       <View style={styles.floatingSosContainer}>
@@ -1099,7 +1354,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
   },
   adminGreeting: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 24,
     fontWeight: '900',
     letterSpacing: 0.3,
@@ -1111,16 +1366,16 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   adminHeaderCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.executiveDeep,
     borderRadius: radius.xl,
     padding: spacing.md,
-    borderWidth: 1.5,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
+    borderWidth: 1,
+    borderColor: '#1E3A8A',
+    borderTopColor: '#3B82F6',
+    borderBottomWidth: 3,
     gap: spacing.sm,
-    shadowColor: '#10B981',
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 3,
+    overflow: 'hidden',
+    ...executiveShadow,
   },
   adminHeaderTop: {
     flexDirection: 'row',
@@ -1131,20 +1386,20 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-    borderWidth: 1,
-    borderColor: '#10B981',
+    backgroundColor: '#173A6B',
+    borderWidth: 1.5,
+    borderColor: '#60A5FA',
     alignItems: 'center',
     justifyContent: 'center',
   },
   adminHeaderName: {
     color: '#FFFFFF',
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '900',
     letterSpacing: 0.2,
   },
   adminHeaderRole: {
-    color: '#10B981',
+    color: '#BFDBFE',
     fontSize: 12,
     fontWeight: '700',
     marginTop: 2,
@@ -1153,9 +1408,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: '#173A6B',
     borderWidth: 1,
-    borderColor: '#10B981',
+    borderColor: '#60A5FA',
     borderRadius: radius.pill,
     paddingHorizontal: 8,
     paddingVertical: 4,
@@ -1164,10 +1419,10 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#10B981',
+    backgroundColor: '#34D399',
   },
   liveIndicatorText: {
-    color: '#10B981',
+    color: '#EFF6FF',
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.5,
@@ -1177,11 +1432,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+    borderTopColor: '#1E3A8A',
     paddingTop: spacing.xs,
   },
   adminHeaderTagline: {
-    color: '#94A3B8',
+    color: '#DBEAFE',
     fontSize: 11,
     fontWeight: '500',
     flex: 1,
@@ -1195,20 +1450,20 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   sectionHeaderTitle: {
-    color: '#F8FAFC',
-    fontSize: 14,
+    color: colors.text,
+    fontSize: 13,
     fontWeight: '900',
-    letterSpacing: 0.8,
+    letterSpacing: 0.7,
     flex: 1,
   },
   pendingCountPill: {
-    backgroundColor: '#F59E0B',
+    backgroundColor: colors.warning,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radius.pill,
   },
   pendingCountPillText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '900',
   },
@@ -1217,32 +1472,22 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   cmdCard: {
+    backgroundColor: colors.surface,
     borderRadius: radius.xl,
     padding: spacing.md,
     gap: spacing.sm,
-    borderWidth: 1.5,
-    elevation: 3,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...softShadow,
   },
   cmdCardCash: {
-    backgroundColor: '#0A1C16',
-    borderColor: '#10B981',
-    shadowColor: '#10B981',
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
+    borderColor: colors.successBorder,
   },
   cmdCardRoutes: {
-    backgroundColor: '#0A1726',
-    borderColor: '#38BDF8',
-    shadowColor: '#38BDF8',
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
+    borderColor: colors.primaryBorder,
   },
   cmdCardInventory: {
-    backgroundColor: '#12122B',
-    borderColor: '#818CF8',
-    shadowColor: '#818CF8',
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
+    borderColor: '#C7D2FE',
   },
   cmdCardHead: {
     flexDirection: 'row',
@@ -1253,87 +1498,89 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cmdCardLabel: {
     fontSize: 12,
     fontWeight: '900',
-    letterSpacing: 0.8,
+    letterSpacing: 0.6,
   },
   cmdCardSub: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 11,
     fontWeight: '500',
     marginTop: 1,
   },
   cmdCardAmount: {
-    color: '#FFFFFF',
+    color: colors.executiveDeep,
     fontSize: 28,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.3,
     textAlign: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
     paddingVertical: spacing.sm + 2,
     borderRadius: radius.lg,
+    fontVariant: ['tabular-nums'],
   },
   cmdCardFoot: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+    borderTopColor: colors.border,
     paddingTop: spacing.xs,
   },
   cmdCardFootText: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 11,
     fontWeight: '600',
   },
   routePercentBadge: {
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    backgroundColor: colors.primarySoft,
     borderWidth: 1,
-    borderColor: '#38BDF8',
+    borderColor: colors.primaryBorder,
     borderRadius: radius.pill,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
   routePercentBadgeText: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 12,
     fontWeight: '900',
   },
 
   emptyApprovalsCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderRadius: radius.xl,
     padding: spacing.lg,
-    borderWidth: 1.5,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    borderWidth: 1,
+    borderColor: colors.successBorder,
     alignItems: 'center',
     gap: spacing.xs,
+    ...softShadow,
   },
   emptyApprovalsTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 15,
     fontWeight: '800',
   },
   emptyApprovalsSub: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 12,
     textAlign: 'center',
   },
   approvalHotCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderRadius: radius.xl,
     padding: spacing.md,
-    borderWidth: 1.5,
-    borderColor: '#334155',
+    borderWidth: 1,
+    borderColor: colors.border,
     gap: spacing.sm,
-    shadowColor: '#000000',
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 3,
+    ...softShadow,
   },
   approvalHotHead: {
     flexDirection: 'row',
@@ -1352,17 +1599,17 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   approvalHotTime: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 11,
     fontWeight: '500',
   },
   approvalHotTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 16,
     fontWeight: '800',
   },
   approvalHotDesc: {
-    color: '#CBD5E1',
+    color: colors.textSecondary,
     fontSize: 13,
     lineHeight: 18,
   },
@@ -1370,7 +1617,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
     paddingHorizontal: spacing.sm,
     paddingVertical: 6,
     borderRadius: radius.md,
@@ -1381,14 +1630,15 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   approvalMetaText: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 12,
     fontWeight: '600',
   },
   approvalMetaAmount: {
-    color: '#F59E0B',
+    color: '#B45309',
     fontSize: 13,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   giantActionRow: {
     flexDirection: 'row',
@@ -1403,24 +1653,27 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   giantActionPressed: {
-    transform: [{ scale: 0.98 }],
+    transform: [{ translateY: 1 }, { scale: 0.99 }],
     opacity: 0.9,
   },
   giantActionReject: {
-    backgroundColor: '#3B1818',
-    borderWidth: 1.5,
-    borderColor: '#EF4444',
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    borderBottomWidth: 2,
   },
   giantActionRejectText: {
-    color: '#EF4444',
+    color: colors.dangerDark,
     fontSize: 13,
     fontWeight: '900',
     textAlign: 'center',
   },
   giantActionApprove: {
-    backgroundColor: '#059669',
-    borderWidth: 1.5,
-    borderColor: '#10B981',
+    backgroundColor: colors.success,
+    borderTopWidth: 1,
+    borderTopColor: '#6EE7B7',
+    borderBottomWidth: 3,
+    borderBottomColor: '#047857',
   },
   giantActionApproveText: {
     color: '#FFFFFF',
@@ -1430,13 +1683,14 @@ const styles = StyleSheet.create({
   },
 
   sosBlock: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderRadius: radius.xl,
     padding: spacing.md,
-    borderWidth: 1.5,
-    borderColor: 'rgba(239, 68, 68, 0.4)',
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
     gap: spacing.xs,
     marginTop: spacing.xs,
+    ...softShadow,
   },
   sosBlockHead: {
     flexDirection: 'row',
@@ -1444,13 +1698,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   sosBlockTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 14,
     fontWeight: '900',
     flex: 1,
   },
   sosBlockSub: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 11,
     lineHeight: 16,
   },
@@ -1458,9 +1712,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: '#1E1418',
+    backgroundColor: colors.dangerSoft,
     borderWidth: 1,
-    borderColor: '#EF4444',
+    borderColor: colors.dangerBorder,
     borderRadius: radius.lg,
     padding: spacing.sm,
   },
@@ -1468,25 +1722,25 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: '#FEE2E2',
     alignItems: 'center',
     justifyContent: 'center',
   },
   depletionName: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '800',
   },
   depletionSub: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 11,
   },
   zeroStock: {
-    color: '#EF4444',
+    color: colors.dangerDark,
     fontWeight: '900',
   },
   urgentBadge: {
-    backgroundColor: '#EF4444',
+    backgroundColor: colors.danger,
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: radius.pill,
@@ -1497,7 +1751,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   sosCountBadge: {
-    backgroundColor: '#EF4444',
+    backgroundColor: colors.danger,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radius.pill,
@@ -1511,22 +1765,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    backgroundColor: colors.successSoft,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    borderColor: colors.successBorder,
     borderRadius: radius.lg,
     padding: spacing.sm,
     marginTop: spacing.xs,
   },
   emptySosText: {
-    color: '#D1FAE5',
+    color: '#047857',
     fontSize: 12,
     fontWeight: '600',
   },
   sosSignalCard: {
-    backgroundColor: '#261215',
+    backgroundColor: colors.dangerSoft,
     borderWidth: 1.5,
-    borderColor: '#EF4444',
+    borderColor: colors.dangerBorder,
     borderRadius: radius.lg,
     padding: spacing.sm + 2,
     gap: spacing.xs,
@@ -1537,33 +1791,35 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   sosSignalDriver: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 14,
     fontWeight: '900',
   },
   sosSignalLocation: {
-    color: '#CBD5E1',
+    color: colors.textSecondary,
     fontSize: 11,
     marginTop: 2,
   },
   sosSignalTime: {
-    color: '#EF4444',
+    color: colors.dangerDark,
     fontSize: 11,
     fontWeight: '800',
   },
   sosReasonBox: {
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
     padding: spacing.xs + 2,
     borderRadius: radius.md,
   },
   sosReasonLabel: {
-    color: '#EF4444',
+    color: colors.dangerDark,
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
   sosReasonText: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 12,
     marginTop: 2,
   },
@@ -1572,13 +1828,30 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     marginTop: 4,
   },
+  sosMapBtn: {
+    flex: 1.5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    paddingVertical: 8,
+    borderRadius: radius.md,
+  },
+  sosMapBtnText: {
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: '800',
+  },
   sosCallBtn: {
-    flex: 2,
+    flex: 1.5,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#DC2626',
+    backgroundColor: colors.danger,
     paddingVertical: 8,
     borderRadius: radius.md,
   },
@@ -1587,20 +1860,50 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
+  adminErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    borderRadius: radius.lg,
+    padding: spacing.sm + 2,
+  },
+  adminErrorTitle: {
+    color: colors.dangerDark,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  adminErrorSub: {
+    color: colors.textSecondary,
+    fontSize: 11,
+  },
+  adminRetryBtn: {
+    backgroundColor: colors.danger,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  adminRetryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
   sosResolveBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: colors.successSoft,
     borderWidth: 1,
-    borderColor: '#10B981',
+    borderColor: colors.successBorder,
     paddingVertical: 8,
     borderRadius: radius.md,
   },
   sosResolveBtnText: {
-    color: '#10B981',
+    color: '#047857',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -1609,24 +1912,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.background,
     paddingHorizontal: spacing.sm + 4,
     paddingVertical: spacing.sm,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: colors.border,
   },
   userSwitchRowSuspended: {
-    borderColor: '#EF4444',
-    backgroundColor: '#261215',
+    borderColor: colors.dangerBorder,
+    backgroundColor: colors.dangerSoft,
   },
   userName: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '800',
   },
   userRoleText: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 11,
   },
   userStatusPill: {
@@ -1635,10 +1938,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   userPillActive: {
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: colors.successSoft,
   },
   userPillSuspended: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: colors.dangerSoft,
   },
   userStatusPillText: {
     fontSize: 9,
@@ -1654,12 +1957,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   syncBannerOk: {
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
-    borderColor: 'rgba(16, 185, 129, 0.2)',
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successBorder,
   },
   syncBannerPending: {
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
-    borderColor: 'rgba(245, 158, 11, 0.3)',
+    backgroundColor: colors.warningSoft,
+    borderColor: colors.warningBorder,
   },
   syncBannerLeft: {
     flexDirection: 'row',
@@ -1674,13 +1977,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   syncButton: {
-    backgroundColor: '#F59E0B',
+    backgroundColor: '#D97706',
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
     borderRadius: radius.sm,
   },
   syncButtonText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -1698,8 +2001,9 @@ const styles = StyleSheet.create({
   },
   routeLabel: {
     color: colors.textMuted,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
+    marginTop: 2,
   },
   driverBadge: {
     flexDirection: 'row',
@@ -1707,7 +2011,7 @@ const styles = StyleSheet.create({
     gap: 4,
     backgroundColor: colors.primarySoft,
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: colors.primaryBorder,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm,
     paddingVertical: 5,
@@ -1718,16 +2022,17 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   cashCard: {
-    backgroundColor: '#0F1E19',
-    borderWidth: 2,
-    borderColor: '#10B981',
+    backgroundColor: colors.executiveDeep,
+    borderWidth: 1,
+    borderColor: '#1E3A8A',
+    borderTopColor: '#60A5FA',
+    borderBottomWidth: 4,
+    borderBottomColor: '#091A32',
     borderRadius: radius.xl,
     padding: spacing.lg,
     gap: spacing.md,
-    shadowColor: '#10B981',
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 4,
+    overflow: 'hidden',
+    ...executiveShadow,
   },
   cashTopRow: {
     flexDirection: 'row',
@@ -1738,7 +2043,9 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    backgroundColor: '#173A6B',
+    borderWidth: 1,
+    borderColor: '#60A5FA',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1746,17 +2053,19 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   cashLabel: {
-    color: '#10B981',
-    fontSize: 13,
+    color: '#93C5FD',
+    fontSize: 12,
     fontWeight: '900',
     letterSpacing: 1,
   },
   cashSubtitle: {
-    color: colors.textMuted,
+    color: '#CBD5E1',
     fontSize: 12,
   },
   cashAmountBox: {
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+    backgroundColor: '#091A32',
+    borderWidth: 1,
+    borderColor: '#1E3A8A',
     borderRadius: radius.lg,
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.sm,
@@ -1766,11 +2075,12 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 34,
     fontWeight: '900',
-    letterSpacing: 1,
+    letterSpacing: 0.5,
+    fontVariant: ['tabular-nums'],
   },
   cashFooter: {
     borderTopWidth: 1,
-    borderTopColor: 'rgba(16, 185, 129, 0.2)',
+    borderTopColor: '#1E3A8A',
     paddingTop: spacing.xs,
   },
   cashTipRow: {
@@ -1779,7 +2089,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   cashTip: {
-    color: '#D1FAE5',
+    color: '#A7F3D0',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1810,7 +2120,7 @@ const styles = StyleSheet.create({
   percentBadge: {
     backgroundColor: colors.primarySoft,
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: colors.primaryBorder,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm + 4,
     paddingVertical: 4,
@@ -1824,12 +2134,15 @@ const styles = StyleSheet.create({
     height: 12,
     borderRadius: radius.pill,
     backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
     overflow: 'hidden',
   },
   progressBarFill: {
     height: '100%',
     backgroundColor: colors.primary,
     borderRadius: radius.pill,
+    overflow: 'hidden',
   },
   statsRow: {
     flexDirection: 'row',
@@ -1873,20 +2186,22 @@ const styles = StyleSheet.create({
   },
   orderCard: {
     backgroundColor: colors.surface,
-    borderWidth: 2,
+    borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.xl,
     padding: spacing.md,
     gap: spacing.md,
+    ...softShadow,
   },
   orderCardDelivered: {
-    borderColor: '#334155',
-    backgroundColor: '#0F172A',
-    opacity: 0.8,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surfaceAlt,
+    opacity: 0.9,
   },
   orderCardCancelled: {
-    borderColor: 'rgba(239, 68, 68, 0.4)',
-    opacity: 0.85,
+    borderColor: colors.dangerBorder,
+    backgroundColor: colors.dangerSoft,
+    opacity: 0.9,
   },
   orderCardPressed: {
     transform: [{ scale: 0.99 }],
@@ -1901,14 +2216,14 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.primaryBorder,
   },
   orderIndexText: {
-    color: colors.text,
+    color: colors.executiveDeep,
     fontSize: 13,
     fontWeight: '900',
   },
@@ -1917,7 +2232,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   clientName: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 17,
     fontWeight: '800',
   },
@@ -1943,9 +2258,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   orderAmount: {
-    color: '#FFFFFF',
+    color: colors.executiveDeep,
     fontSize: 17,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   actionsRow: {
     flexDirection: 'row',
@@ -1956,15 +2272,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    backgroundColor: colors.primarySoft,
     borderWidth: 1,
-    borderColor: '#38BDF8',
+    borderColor: colors.primaryBorder,
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: 7,
     borderRadius: radius.md,
   },
   wazeSmallText: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 12,
     fontWeight: '800',
   },
@@ -1977,18 +2293,17 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   openDetailButtonPending: {
-    backgroundColor: '#059669',
-    borderWidth: 1.5,
-    borderColor: '#10B981',
-    shadowColor: '#10B981',
-    shadowOpacity: 0.45,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
+    backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.primaryPressed,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
+    ...executiveShadow,
   },
   openDetailButtonDelivered: {
-    backgroundColor: '#1E293B',
-    borderColor: '#334155',
+    backgroundColor: colors.surface,
+    borderColor: colors.borderStrong,
     borderWidth: 1,
   },
   openDetailText: {
@@ -2000,7 +2315,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   openDetailTextDelivered: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontWeight: '700',
   },
   floatingSosContainer: {
@@ -2013,26 +2328,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    backgroundColor: '#DC2626',
-    borderWidth: 2,
-    borderColor: '#EF4444',
+    backgroundColor: colors.danger,
+    borderWidth: 1.5,
+    borderColor: '#991B1B',
+    borderTopColor: '#FCA5A5',
+    borderBottomWidth: 4,
+    borderBottomColor: '#991B1B',
     borderRadius: radius.xl,
     paddingVertical: spacing.sm + 4,
     paddingHorizontal: spacing.md,
-    shadowColor: '#DC2626',
-    shadowOpacity: 0.6,
-    shadowRadius: 12,
-    elevation: 8,
+    ...dangerShadow,
   },
   sosButtonPressed: {
-    backgroundColor: '#B91C1C',
-    transform: [{ scale: 0.98 }],
+    backgroundColor: colors.dangerDark,
+    transform: [{ translateY: 2 }, { scale: 0.99 }],
   },
   sosPulseIcon: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(0, 0, 0, 0.25)',
+    backgroundColor: '#B91C1C',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2064,7 +2379,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
   },
   whGreeting: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 24,
     fontWeight: '900',
     letterSpacing: 0.3,
@@ -2078,15 +2393,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    backgroundColor: colors.primarySoft,
     borderWidth: 1,
-    borderColor: '#38BDF8',
+    borderColor: colors.primaryBorder,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: radius.pill,
   },
   whRoleText: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.5,
@@ -2098,32 +2413,35 @@ const styles = StyleSheet.create({
   whGiantBtn: {
     borderRadius: radius.xl,
     padding: spacing.md,
-    minHeight: 124,
+    minHeight: 126,
     justifyContent: 'center',
-    elevation: 4,
-    shadowColor: '#000000',
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
+    overflow: 'hidden',
+    ...executiveShadow,
   },
   whGiantBtnPressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.98 }],
+    opacity: 0.94,
+    transform: [{ translateY: 2 }, { scale: 0.99 }],
   },
   whBtnReception: {
-    backgroundColor: '#059669',
-    borderWidth: 1.5,
-    borderColor: '#10B981',
+    backgroundColor: colors.success,
+    borderWidth: 1,
+    borderColor: '#047857',
   },
   whBtnDispatch: {
-    backgroundColor: '#1D4ED8',
-    borderWidth: 1.5,
-    borderColor: '#3B82F6',
+    backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.primaryPressed,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 4,
+    borderBottomColor: '#1E3A8A',
   },
   whBtnAudit: {
-    backgroundColor: '#B45309',
-    borderWidth: 1.5,
-    borderColor: '#F59E0B',
+    backgroundColor: colors.executiveDeep,
+    borderWidth: 1,
+    borderColor: '#1E3A8A',
+    borderTopColor: '#60A5FA',
+    borderBottomWidth: 4,
+    borderBottomColor: '#091A32',
   },
   whBtnContent: {
     flexDirection: 'row',
@@ -2136,61 +2454,65 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#60A5FA',
   },
   whBtnTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
     marginBottom: 4,
   },
   whBtnTitle: {
     color: '#FFFFFF',
     fontSize: 20,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   whBtnSub: {
-    color: '#F1F5F9',
+    color: '#E2E8F0',
     fontSize: 13,
     lineHeight: 18,
     fontWeight: '500',
   },
   whBadgeGreen: {
-    backgroundColor: 'rgba(4, 120, 87, 0.6)',
+    backgroundColor: '#047857',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: '#34D399',
+    borderColor: '#6EE7B7',
   },
   whBadgeGreenText: {
-    color: '#D1FAE5',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
   },
   whBadgeBlue: {
-    backgroundColor: 'rgba(30, 58, 138, 0.6)',
+    backgroundColor: '#1E3A8A',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+  },
+  whBadgeBlueText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  whBadgeAmber: {
+    backgroundColor: '#173A6B',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: '#60A5FA',
   },
-  whBadgeBlueText: {
-    color: '#DBEAFE',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  whBadgeAmber: {
-    backgroundColor: 'rgba(120, 53, 15, 0.6)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: '#FBBF24',
-  },
   whBadgeAmberText: {
-    color: '#FEF3C7',
+    color: '#EFF6FF',
     fontSize: 11,
     fontWeight: '800',
   },

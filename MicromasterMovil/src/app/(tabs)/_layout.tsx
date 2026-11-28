@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, Tabs } from 'expo-router';
 
-import { MODULE_IDS, canReadModule, isAdmin, isWarehouseOperator } from '@/constants/roles';
-import { colors } from '@/constants/theme';
+import { isAdmin, isMobileAllowedRole, isWarehouseOperator } from '@/constants/roles';
+import { colors, softShadow } from '@/constants/theme';
 import { useSession } from '@/context/AuthContext';
 
 export default function TabLayout() {
@@ -12,15 +12,12 @@ export default function TabLayout() {
     return null;
   }
 
-  if (!user) {
+  if (!user || !isMobileAllowedRole(user.role)) {
     return <Redirect href="/login" />;
   }
 
   const isAdministrator = isAdmin(user);
   const isWarehouse = isWarehouseOperator(user);
-  const showDashboard = !isAdministrator && !isWarehouse && canReadModule(user, MODULE_IDS.dashboard);
-  const showOrders = !isAdministrator && !isWarehouse && canReadModule(user, MODULE_IDS.orders);
-  const showInventory = !isAdministrator && !isWarehouse && canReadModule(user, MODULE_IDS.inventory);
 
   return (
     <Tabs
@@ -33,6 +30,10 @@ export default function TabLayout() {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
           borderTopWidth: 1,
+          height: 62,
+          paddingTop: 6,
+          paddingBottom: 8,
+          ...softShadow,
         },
         tabBarLabelStyle: {
           fontSize: 11,
@@ -72,7 +73,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="approvals"
         options={{
-          title: 'Aprobaciones',
+          title: 'Aprobar',
           href: isAdministrator ? undefined : null,
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
@@ -100,35 +101,10 @@ export default function TabLayout() {
       />
 
       <Tabs.Screen
-        name="dashboard"
-        options={{
-          title: 'Panel',
-          href: showDashboard ? undefined : null,
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons color={String(color)} name={focused ? 'grid' : 'grid-outline'} size={22} />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
         name="orders_delivery"
         options={{
           title: 'Entregas',
-          href: showOrders ? undefined : null,
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons color={String(color)} name={focused ? 'navigate' : 'navigate-outline'} size={22} />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="inventory_recipes"
-        options={{
-          title: 'Inventario',
-          href: showInventory ? undefined : null,
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons color={String(color)} name={focused ? 'cube' : 'cube-outline'} size={22} />
-          ),
+          href: null,
         }}
       />
 

@@ -11,6 +11,19 @@ export const MODULE_IDS = {
 
 export type ModuleId = (typeof MODULE_IDS)[keyof typeof MODULE_IDS];
 
+export const MOBILE_ALLOWED_ROLES = [
+  'ADMINISTRADOR',
+  'OPERARIO_BODEGA',
+  'TRANSPORTISTA',
+] as const;
+
+export type MobileAllowedRole = (typeof MOBILE_ALLOWED_ROLES)[number];
+
+export function isMobileAllowedRole(role?: string | null): boolean {
+  if (!role) return false;
+  return (MOBILE_ALLOWED_ROLES as readonly string[]).includes(role);
+}
+
 const FALLBACK_PERMISSIONS: Record<string, RolePermissions> = {
   ADMINISTRADOR: {
     modules: [
@@ -24,9 +37,9 @@ const FALLBACK_PERMISSIONS: Record<string, RolePermissions> = {
     read_modules: [],
     can: ['create', 'read', 'update', 'delete', 'download'],
   },
-  OPERARIO_LOGISTICO: {
+  SUPERVISOR_LOGISTICO: {
     modules: [MODULE_IDS.inventory, MODULE_IDS.orders],
-    read_modules: [],
+    read_modules: [MODULE_IDS.reports],
     can: ['create', 'read', 'update', 'delete'],
   },
   SUPERVISOR_PRODUCCION: {
@@ -36,8 +49,13 @@ const FALLBACK_PERMISSIONS: Record<string, RolePermissions> = {
   },
   CONTADOR: {
     modules: [MODULE_IDS.reports],
-    read_modules: [],
+    read_modules: [MODULE_IDS.orders],
     can: ['read', 'download'],
+  },
+  OPERARIO_BODEGA: {
+    modules: [MODULE_IDS.inventory],
+    read_modules: [],
+    can: ['create', 'read', 'update'],
   },
   TRANSPORTISTA: {
     modules: [MODULE_IDS.orders],
@@ -71,12 +89,12 @@ export function isDriver(user: User | null): boolean {
   return user?.role === 'TRANSPORTISTA';
 }
 
-export function isLogistics(user: User | null): boolean {
-  return user?.role === 'OPERARIO_LOGISTICO' || user?.role === 'AUXILIAR_BODEGA';
+export function isWarehouseOperator(user: User | null): boolean {
+  return user?.role === 'OPERARIO_BODEGA';
 }
 
-export function isWarehouseOperator(user: User | null): boolean {
-  return isLogistics(user);
+export function isLogistics(user: User | null): boolean {
+  return user?.role === 'OPERARIO_BODEGA';
 }
 
 export function isAdmin(user: User | null): boolean {
@@ -85,9 +103,10 @@ export function isAdmin(user: User | null): boolean {
 
 const ROLE_LABELS: Record<string, string> = {
   ADMINISTRADOR: 'Administrador',
-  OPERARIO_LOGISTICO: 'Operario Logístico',
+  SUPERVISOR_LOGISTICO: 'Supervisor Logístico',
   SUPERVISOR_PRODUCCION: 'Supervisor de Producción',
   CONTADOR: 'Contador',
+  OPERARIO_BODEGA: 'Operario de Bodega',
   TRANSPORTISTA: 'Conductor',
 };
 

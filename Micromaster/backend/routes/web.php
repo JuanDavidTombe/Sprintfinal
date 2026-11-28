@@ -6,7 +6,7 @@ Route::get('/', function () {
     return response()->json([
         'app' => 'MICROMASTER API',
         'status' => 'running',
-        'version' => '2.4.1',
+        'version' => '2.5.0',
         'endpoints' => [
             'login' => 'POST /api/auth/login',
             'me' => 'GET /api/auth/me',

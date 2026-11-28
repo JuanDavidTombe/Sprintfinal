@@ -7,8 +7,8 @@ const SIZES = {
 };
 
 const SIGNAL = {
-  live: { dot: 'bg-[#CCFF00]', ring: 'ring-lime-400', label: 'En vivo' },
-  weak: { dot: 'bg-terracotta-400', ring: 'ring-terracotta-400', label: 'Señal débil' },
+  live: { dot: 'bg-emerald-500', ring: 'ring-emerald-400', label: 'En vivo' },
+  weak: { dot: 'bg-amber-500', ring: 'ring-amber-400', label: 'Señal débil' },
   stale: { dot: 'bg-slate-400', ring: 'ring-slate-300', label: 'Sin señal' },
 };
 
@@ -39,7 +39,7 @@ export default function DriverAvatar({ driver, size = 'md', signal, showSignal =
 
   return (
     <div className="relative inline-flex shrink-0">
-      <div className={`${SIZES[size]} rounded-full overflow-hidden bg-slate-900 text-lime-400 flex items-center justify-center font-extrabold ring-1 ring-slate-900/20`}>
+      <div className={`${SIZES[size]} rounded-full overflow-hidden bg-mm-dark-surface text-white flex items-center justify-center font-extrabold ring-1 ring-mm-sidebar-top/25`}>
         {photo && !broken ? (
           <img
             src={photo}

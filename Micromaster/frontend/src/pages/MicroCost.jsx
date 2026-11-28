@@ -10,66 +10,90 @@ import { formatCOP, formatUnitCOP } from '../utils/currencyFormatter';
 const VIEW_META = {
   tablero: {
     title: 'Inicio · Tablero de Cocina',
-    desc: 'Supervisión operativa de tandas de producción, recetas y mermas',
+    desc: 'Supervisión operativa de tandas WIP, recetas BOM y balance de masas',
     badge: 'SUPERVISIÓN PLANTA',
-    color: 'lime',
+    color: 'plum',
   },
   recetas: {
-    title: 'Fase 1: Catálogo de Recetas (BOM)',
-    desc: 'Formulación y estructura de costos: insumos, cantidades netas y merma técnica',
+    title: 'Fase 1: Catálogo de Recetas (BOM) & Simulador',
+    desc: 'Formulación técnica con vida útil, unidades controladas, tolerancia de merma y simulación de escala',
     badge: 'BOM & COSTEO',
-    color: 'lime',
+    color: 'plum',
   },
   tandas: {
-    title: 'Fase 2: Nueva Tanda · Emisión de Orden',
-    desc: 'Del software al papel: explosión de insumos y hoja física de alistamiento (Picking)',
-    badge: 'ORDEN DE ALISTAMIENTO',
-    color: 'lime',
+    title: 'Fase 2: Iniciar Tanda · Tránsito a WIP',
+    desc: 'Validación FEFO obligatoria, descuento inmediato a Inventario en Proceso (WIP) y hoja de ruta',
+    badge: 'TRÁNSITO A WIP',
+    color: 'plum',
   },
   cierre: {
-    title: 'Fase 3: Cierre de Producción',
-    desc: 'La ejecución de inventario: consumo real de materias primas y alta de producto terminado',
-    badge: 'CIERRE & RENDIMIENTO',
+    title: 'Fase 3: Cierre por Balance de Masas',
+    desc: 'Alta de Producto Terminado, merma física en báscula y cálculo automático de merma invisible',
+    badge: 'BALANCE DE MASAS',
     color: 'terracotta',
-  },
-  mermas: {
-    title: 'Fase 4: Ajuste de Mermas de Planta',
-    desc: 'Bajas rápidas de desperdicio diario con teclado fluido (estilo Excel)',
-    badge: 'DESPERDICIO DE PLANTA',
-    color: 'terracotta',
-  },
-  simulador: {
-    title: 'Simulador de Escala',
-    desc: 'Cálculo de costo y rendimiento para tandas masivas',
-    badge: 'SIMULADOR DE ESCALA',
-    color: 'lime',
   },
   insumos: {
     title: 'Disponibilidad de Insumos',
-    desc: 'Check automático de existencias en bodega contra recetas',
-    badge: 'DISPONIBILIDAD',
+    desc: 'Check automático de existencias aptas en bodega (no vencidas ni en cuarentena) contra recetas',
+    badge: 'DISPONIBILIDAD FEFO',
     color: 'slate',
   },
 };
 
-const COMMON_WASTE_REASONS = [
-  'Contaminación cruzada',
-  'Derrame en piso / transporte',
-  'Pérdida de frío / temperatura fuera de rango',
-  'Recortes / huesos / desposte',
-  'Rotura de empaque original',
-  'Quemado / sobrecocción',
-  'Error de pesaje en marmita',
-];
+function round2(num) {
+  return Math.round((Number(num) + Number.EPSILON) * 100) / 100;
+}
+
+function round4(num) {
+  return Math.round((Number(num) + Number.EPSILON) * 10000) / 10000;
+}
+
+function normalizeUnit(u) {
+  const s = String(u || '').toLowerCase().trim();
+  if (['kg', 'kgs', 'kilo', 'kilos'].includes(s)) return 'kg';
+  if (['g', 'gr', 'grs', 'gramo', 'gramos'].includes(s)) return 'g';
+  if (['litro', 'litros', 'l', 'lt', 'lts'].includes(s)) return 'litro';
+  if (['ml', 'cc', 'mililitro', 'mililitros'].includes(s)) return 'ml';
+  if (['unidad', 'unidades', 'und', 'u'].includes(s)) return 'unidad';
+  return s || 'kg';
+}
+
+function convertUnitQty(qty, fromUnit, toUnit) {
+  const q = parseFloat(qty) || 0;
+  const from = normalizeUnit(fromUnit);
+  const to = normalizeUnit(toUnit);
+  if (from === to) return q;
+  if (from === 'g' && to === 'kg') return q / 1000;
+  if (from === 'kg' && to === 'g') return q * 1000;
+  if (from === 'ml' && to === 'litro') return q / 1000;
+  if (from === 'litro' && to === 'ml') return q * 1000;
+  return q;
+}
+
+function toMassKg(qty, unit) {
+  const q = parseFloat(qty) || 0;
+  const u = normalizeUnit(unit);
+  if (u === 'kg' || u === 'litro') return q;
+  if (u === 'g' || u === 'ml') return q / 1000;
+  return null;
+}
+
+function compatibleUnitsFor(baseUnit) {
+  const u = normalizeUnit(baseUnit);
+  if (u === 'kg' || u === 'g') return ['kg', 'g'];
+  if (u === 'litro' || u === 'ml') return ['litro', 'ml'];
+  if (u === 'unidad') return ['unidad'];
+  return ['kg', 'g', 'litro', 'ml', 'unidad'];
+}
 
 function printProductionOrder(order) {
-  const w = window.open('', '_blank', 'width=850,height=900');
+  const w = window.open('', '_blank', 'width=860,height=920');
   if (!w) {
-    alert('Por favor habilita las ventanas emergentes en tu navegador para imprimir la orden de alistamiento.');
+    alert('Por favor habilita las ventanas emergentes en tu navegador para imprimir la hoja de ruta.');
     return;
   }
-  const dateStr = new Date(order.created_at || Date.now()).toLocaleDateString('es-CO', {
-    year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
+  const dateStr = new Date(order.started_at || order.created_at || Date.now()).toLocaleDateString('es-CO', {
+    year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit',
   });
   const items = order.bom_snapshot || [];
 
@@ -77,7 +101,7 @@ function printProductionOrder(order) {
 <html lang="es">
 <head>
   <meta charset="utf-8"/>
-  <title>Orden de Producción ${order.order_code}</title>
+  <title>Hoja de Ruta WIP ${order.order_code}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 28px; color: #0f172a; line-height: 1.4; }
     .header { border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-start; }
@@ -89,11 +113,14 @@ function printProductionOrder(order) {
     .meta-item span { font-weight: 700; font-size: 13px; }
     table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 12px; }
     th { background: #0f172a; color: #fff; text-align: left; padding: 8px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
-    td { padding: 9px 10px; border-bottom: 1px solid #cbd5e1; }
-    .box { width: 90px; height: 24px; border: 1.5px dashed #64748b; border-radius: 4px; display: inline-block; background: #fff; }
+    td { padding: 9px 10px; border-bottom: 1px solid #cbd5e1; vertical-align: top; }
+    .lot-chip { display: inline-block; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px; font-family: monospace; font-size: 11px; margin: 1px 4px 1px 0; }
     .chk { width: 20px; height: 20px; border: 1.5px solid #0f172a; border-radius: 4px; display: inline-block; }
-    .notice { font-size: 11px; color: #334155; background: #f1f5f9; padding: 10px 12px; border-radius: 6px; border-left: 4px solid #0f172a; margin-bottom: 24px; }
-    .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 45px; }
+    .notice { font-size: 11px; color: #334155; background: #f1f5f9; padding: 10px 12px; border-radius: 6px; border-left: 4px solid #0f172a; margin-bottom: 20px; }
+    .closure-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; background: #f8fafc; border: 1.5px solid #0f172a; border-radius: 8px; padding: 14px; margin-bottom: 18px; }
+    .closure-box b { display: block; font-size: 10px; text-transform: uppercase; color: #475569; margin-bottom: 8px; }
+    .closure-line { height: 32px; border-bottom: 1.5px solid #0f172a; text-align: right; font-size: 15px; font-weight: 700; padding-top: 8px; }
+    .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 40px; }
     .sig-line { border-top: 1px solid #0f172a; padding-top: 6px; text-align: center; font-size: 11px; font-weight: 600; text-transform: uppercase; }
     @media print { body { padding: 15px; } .badge, th { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
   </style>
@@ -101,58 +128,70 @@ function printProductionOrder(order) {
 <body>
   <div class="header">
     <div>
-      <h1 class="title">MicroMaster · Planta de Transformación</h1>
-      <p class="subtitle">Orden de Producción y Hoja de Alistamiento Físico (Picking de Cocina)</p>
+      <h1 class="title">MicroMaster · Planta de Transformación (WIP)</h1>
+      <p class="subtitle">Hoja de Ruta de Producción & Trazabilidad FEFO (Zona Limpia -> Proceso)</p>
     </div>
     <div class="badge">${order.order_code}</div>
   </div>
 
   <div class="meta-grid">
     <div class="meta-item"><b>Receta / Fórmula:</b><span>${order.recipe?.name || 'Receta'}</span></div>
-    <div class="meta-item"><b>Meta a Producir:</b><span>${order.target_quantity} ${order.target_unit || 'kg'}</span></div>
+    <div class="meta-item"><b>Meta Planificada:</b><span>${order.target_quantity} ${order.target_unit || 'kg'}</span></div>
     <div class="meta-item"><b>Supervisor Emisor:</b><span>${order.supervisor?.name || 'Supervisor'}</span></div>
-    <div class="meta-item"><b>Fecha de Emisión:</b><span>${dateStr}</span></div>
+    <div class="meta-item"><b>Inicio WIP:</b><span>${dateStr}</span></div>
   </div>
 
   <div class="notice">
-    <strong>INSTRUCCIÓN OPERATIVA DE PLANTA:</strong> Entregue esta hoja física al operario de cocina. El operario debe acudir a la bodega con la balanza física, pesar las cantidades requeridas, anotar el valor real pesado y el lote utilizado en las casillas vacías, y devolver esta hoja firmada al supervisor para el cierre de turno.
+    <strong>PROTOCOLO BPM DE PISO:</strong> La materia prima abajo detallada ya fue descontada de bodega a Inventario en Proceso (WIP) según los lotes FEFO indicados. El operario ejecuta el proceso sin usar terminales ni celulares, y al finalizar pesa únicamente el Producto Terminado y la Merma Física en báscula para el cierre de turno.
   </div>
 
   <table>
     <thead>
       <tr>
-        <th style="width: 25px;">#</th>
+        <th style="width: 28px;">#</th>
         <th>Insumo Requerido</th>
-        <th style="text-align: right; width: 110px;">Cant. Teórica</th>
-        <th style="width: 60px;">Unidad</th>
-        <th style="text-align: center; width: 120px;">[  ] Peso Real Pesado</th>
-        <th style="text-align: center; width: 120px;">[  ] Lote Utilizado</th>
-        <th style="text-align: center; width: 50px;">Alistado</th>
+        <th style="text-align: right; width: 120px;">Cant. Descontada WIP</th>
+        <th>Lotes FEFO Asignados</th>
+        <th style="text-align: center; width: 65px;">Verif.</th>
       </tr>
     </thead>
     <tbody>
-      ${items.map((it, idx) => `
-        <tr>
-          <td>${idx + 1}</td>
-          <td><strong>${it.name}</strong></td>
-          <td style="text-align: right; font-family: monospace; font-weight: 700;">${it.theoretical_quantity}</td>
-          <td>${it.unit}</td>
-          <td style="text-align: center;"><div class="box"></div></td>
-          <td style="text-align: center;"><div class="box"></div></td>
-          <td style="text-align: center;"><div class="chk"></div></td>
-        </tr>
-      `).join('')}
+      ${items.map((it, idx) => {
+        const lotsHtml = Array.isArray(it.lots_used) && it.lots_used.length > 0
+          ? it.lots_used.map((l) => `<span class="lot-chip">${l.batch_code}: ${l.quantity} ${it.unit}</span>`).join('')
+          : '<span style="color:#64748b">FEFO estándar</span>';
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${it.name}</strong></td>
+            <td style="text-align: right; font-family: monospace; font-weight: 700;">${it.theoretical_quantity} ${it.unit}</td>
+            <td>${lotsHtml}</td>
+            <td style="text-align: center;"><div class="chk"></div></td>
+          </tr>
+        `;
+      }).join('')}
     </tbody>
   </table>
 
-  <div class="meta-grid" style="grid-template-columns: 2fr 1fr; margin-top: 15px;">
-    <div><b>Observaciones del Proceso de Cocción:</b><div style="height: 40px; border-bottom: 1px dotted #94a3b8;"></div></div>
-    <div><b>Rendimiento Final Obtenido:</b><div style="height: 40px; border-bottom: 1px solid #0f172a; text-align: center; font-size: 16px; font-weight: bold; padding-top: 10px;">_______ kg</div></div>
+  <div class="closure-grid">
+    <div class="closure-box">
+      <b>1. Producto Terminado Real Obtenido (Báscula Zona Limpia):</b>
+      <div class="closure-line">_____________ kg</div>
+    </div>
+    <div class="closure-box">
+      <b>2. Merma Física Recolectada (Recortes / Huesos / Desperdicio):</b>
+      <div class="closure-line">_____________ kg</div>
+    </div>
+  </div>
+
+  <div style="font-size: 11px; color: #475569; margin-bottom: 16px;">
+    <b>Observaciones del turno:</b>
+    <div style="height: 36px; border-bottom: 1px dotted #94a3b8;"></div>
   </div>
 
   <div class="signatures">
-    <div class="sig-line">Firma Operario de Cocina / Pesaje</div>
-    <div class="sig-line">Firma Supervisor de Producción</div>
+    <div class="sig-line">Firma Operario de Planta</div>
+    <div class="sig-line">Firma Supervisor / Cierre de Turno</div>
   </div>
 </body>
 </html>`);
@@ -162,20 +201,22 @@ function printProductionOrder(order) {
 }
 
 export default function MicroCost({ user }) {
-  // Control de vistas: determina la seccion activa del modulo de produccion y costos segun la ruta
   const role = user?.role || 'ADMINISTRADOR';
   const location = useLocation();
   const navigate = useNavigate();
-  const view = location.pathname === '/cost' ? 'tablero' : location.pathname.split('/')[2] || 'tablero';
+  const rawView = location.pathname === '/cost' ? 'tablero' : location.pathname.split('/')[2] || 'tablero';
+  const view = rawView === 'simulador' ? 'recetas' : rawView;
 
   const [recipes, setRecipes] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [productionOrders, setProductionOrders] = useState([]);
-  const [floorWastes, setFloorWastes] = useState([]);
-  const [floorWasteSummary, setFloorWasteSummary] = useState(null);
 
+  const [recipeTab, setRecipeTab] = useState('catalogo');
   const [recipeName, setRecipeName] = useState('');
-  const [wastePercentage, setWastePercentage] = useState(10);
+  const [wastePercentage, setWastePercentage] = useState(5);
+  const [baseYieldKg, setBaseYieldKg] = useState('');
+  const [shelfLifeDays, setShelfLifeDays] = useState(15);
+  const [wasteTolerancePct, setWasteTolerancePct] = useState(3);
   const [bomItems, setBomItems] = useState([]);
   const [ingredientSearch, setIngredientSearch] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -184,20 +225,14 @@ export default function MicroCost({ user }) {
   const [tandaRecipeId, setTandaRecipeId] = useState('');
   const [tandaTargetKg, setTandaTargetKg] = useState('');
   const [tandaNotes, setTandaNotes] = useState('');
+  const [tandaShortages, setTandaShortages] = useState([]);
   const [isEmitting, setIsEmitting] = useState(false);
 
   const [selectedOrderForClose, setSelectedOrderForClose] = useState(null);
   const [closeActualKg, setCloseActualKg] = useState('');
-  const [closeConsumedItems, setCloseConsumedItems] = useState([]);
+  const [closePhysicalWasteKg, setClosePhysicalWasteKg] = useState('0');
   const [closeNotes, setCloseNotes] = useState('');
   const [isClosing, setIsClosing] = useState(false);
-
-  const [wasteRows, setWasteRows] = useState([
-    { id: 1, ingredient_id: '', quantity: '', unit: 'kg', reason: 'Contaminación cruzada', notes: '' },
-    { id: 2, ingredient_id: '', quantity: '', unit: 'litro', reason: 'Derrame en piso / transporte', notes: '' },
-    { id: 3, ingredient_id: '', quantity: '', unit: 'kg', reason: 'Recortes / huesos / desposte', notes: '' },
-  ]);
-  const [isSubmittingWaste, setIsSubmittingWaste] = useState(false);
 
   const [simulation, setSimulation] = useState(null);
   const [simQuantity, setSimQuantity] = useState('');
@@ -211,16 +246,11 @@ export default function MicroCost({ user }) {
 
   const searchInputRef = useRef(null);
 
-  // Llenado de CRUDs (index - Listar): pide al backend el JSON con las recetas, los insumos, las ordenes de produccion y las mermas para llenar las tablas
   const fetchBaseData = () => {
     if (!canAccess) return;
     cost.getRecipes().then((res) => setRecipes(res.data.recipes || [])).catch(() => {});
     cost.getIngredients().then((res) => setIngredients(res.data.ingredients || [])).catch(() => {});
     cost.getProductionOrders().then((res) => setProductionOrders(res.data.orders || [])).catch(() => {});
-    cost.getFloorWastes().then((res) => {
-      setFloorWastes(res.data.wastes || []);
-      setFloorWasteSummary(res.data.summary || null);
-    }).catch(() => {});
   };
 
   useEffect(() => {
@@ -229,7 +259,7 @@ export default function MicroCost({ user }) {
 
   useEffect(() => {
     if (savedMsg) {
-      const t = setTimeout(() => setSavedMsg(''), 4500);
+      const t = setTimeout(() => setSavedMsg(''), 5500);
       return () => clearTimeout(t);
     }
   }, [savedMsg]);
@@ -237,18 +267,24 @@ export default function MicroCost({ user }) {
   const filteredSearchIngredients = useMemo(() => {
     if (!ingredientSearch.trim()) return [];
     const term = ingredientSearch.toLowerCase();
-    return ingredients.filter(
-      (ing) => ing.name.toLowerCase().includes(term) && !bomItems.some((b) => b.ingredient_id === ing.id)
-    ).slice(0, 8);
+    return ingredients
+      .filter(
+        (ing) =>
+          (ing.name?.toLowerCase().includes(term) || ing.sku?.toLowerCase().includes(term)) &&
+          !bomItems.some((b) => b.ingredient_id === ing.id)
+      )
+      .slice(0, 8);
   }, [ingredientSearch, ingredients, bomItems]);
 
   const addIngredientToBom = (ing) => {
+    const baseU = normalizeUnit(ing.unit || 'kg');
     setBomItems([
       ...bomItems,
       {
         ingredient_id: ing.id,
         name: ing.name,
-        unit: ing.unit || 'kg',
+        base_unit: baseU,
+        unit: baseU,
         unit_cost: Number(ing.cost_per_unit || 0),
         quantity: 1,
       },
@@ -268,35 +304,35 @@ export default function MicroCost({ user }) {
   };
 
   const theoreticalBomSummary = useMemo(() => {
-    let totalWeight = 0;
+    let totalMassKg = 0;
     let baseCost = 0;
 
     bomItems.forEach((item) => {
       const q = parseFloat(item.quantity) || 0;
+      const qtyInBase = convertUnitQty(q, item.unit, item.base_unit || item.unit);
       const c = parseFloat(item.unit_cost) || 0;
-      totalWeight += q;
-      baseCost += q * c;
+      const mass = toMassKg(q, item.unit);
+      if (mass !== null) totalMassKg += mass;
+      baseCost += qtyInBase * c;
     });
+
+    const explicitYield = parseFloat(baseYieldKg);
+    const effectiveYield = !Number.isNaN(explicitYield) && explicitYield > 0 ? explicitYield : totalMassKg;
 
     const wastePct = parseFloat(wastePercentage) || 0;
     const wasteImpact = baseCost * (wastePct / 100);
     const totalCost = baseCost + wasteImpact;
-    const costPerKg = totalWeight > 0 ? totalCost / totalWeight : 0;
+    const costPerKg = effectiveYield > 0 ? totalCost / effectiveYield : 0;
 
     return {
-      totalWeight: round2(totalWeight),
+      totalWeight: round4(effectiveYield),
       baseCost: round2(baseCost),
       wasteImpact: round2(wasteImpact),
       totalCost: round2(totalCost),
       costPerKg: round2(costPerKg),
     };
-  }, [bomItems, wastePercentage]);
+  }, [bomItems, wastePercentage, baseYieldKg]);
 
-  function round2(num) {
-    return Math.round((num + Number.EPSILON) * 100) / 100;
-  }
-
-  // Llenado de CRUDs (store - Crear): envia la nueva receta con su lista de insumos a la ruta /api/cost/recipes y agrega el JSON devuelto al estado
   const handleSaveRecipe = async (e) => {
     e.preventDefault();
     if (!canCreate) return;
@@ -319,6 +355,9 @@ export default function MicroCost({ user }) {
       const payload = {
         name: recipeName.trim(),
         waste_percentage: parseFloat(wastePercentage) || 0,
+        base_yield_kg: parseFloat(baseYieldKg) > 0 ? parseFloat(baseYieldKg) : undefined,
+        shelf_life_days: parseInt(shelfLifeDays, 10) || 15,
+        waste_tolerance_pct: parseFloat(wasteTolerancePct) >= 0 ? parseFloat(wasteTolerancePct) : 3,
         ingredients: bomItems.map((item) => ({
           ingredient_id: item.ingredient_id,
           quantity: parseFloat(item.quantity),
@@ -330,46 +369,63 @@ export default function MicroCost({ user }) {
       const res = await cost.createRecipe(payload);
       setRecipes([res.data.recipe, ...recipes]);
       setRecipeName('');
-      setWastePercentage(10);
+      setWastePercentage(5);
+      setBaseYieldKg('');
+      setShelfLifeDays(15);
+      setWasteTolerancePct(3);
       setBomItems([]);
-      setSavedMsg(`Receta «${res.data.recipe.name}» formulada y guardada con éxito en la base de datos.`);
+      setSavedMsg(`Receta «${res.data.recipe.name}» formulada y guardada con éxito.`);
     } catch (err) {
-      setFormError(err.response?.data?.message || 'Error al guardar la receta en el servidor.');
+      const errMsg = err.response?.data?.errors
+        ? Object.values(err.response.data.errors).flat().join(' ')
+        : err.response?.data?.message;
+      setFormError(errMsg || 'Error al guardar la receta en el servidor.');
     }
   };
 
   const selectedTandaRecipe = useMemo(() => {
-    return recipes.find((r) => r.id === parseInt(tandaRecipeId));
+    return recipes.find((r) => r.id === parseInt(tandaRecipeId, 10));
   }, [tandaRecipeId, recipes]);
 
   const explodedTandaBom = useMemo(() => {
     if (!selectedTandaRecipe || !tandaTargetKg || parseFloat(tandaTargetKg) <= 0) return null;
     const target = parseFloat(tandaTargetKg);
-    const baseQuantity = Math.max(
-      selectedTandaRecipe.ingredients?.reduce((acc, i) => acc + (parseFloat(i.pivot?.quantity) || 0), 0) || 1,
-      0.001
+    const fallbackSum = (selectedTandaRecipe.ingredients || []).reduce(
+      (acc, i) => acc + (parseFloat(i.pivot?.quantity) || 0),
+      0
     );
-    const scaleFactor = target / baseQuantity;
+    const baseYield = parseFloat(selectedTandaRecipe.base_yield_kg) > 0
+      ? parseFloat(selectedTandaRecipe.base_yield_kg)
+      : Math.max(fallbackSum, 0.001);
+    const scaleFactor = target / baseYield;
 
     const items = (selectedTandaRecipe.ingredients || []).map((ing) => {
-      const baseQty = parseFloat(ing.pivot?.quantity) || 0;
-      const scaledQty = round2(baseQty * scaleFactor);
+      const pivotQty = parseFloat(ing.pivot?.quantity) || 0;
+      const pivotUnit = ing.pivot?.unit || ing.unit;
+      const qtyInBase = convertUnitQty(pivotQty, pivotUnit, ing.unit);
+      const scaledQty = round4(qtyInBase * scaleFactor);
       const unitCost = parseFloat(ing.pivot?.unit_cost || ing.cost_per_unit || 0);
       const subtotal = round2(scaledQty * unitCost);
+      const availableApt = parseFloat(
+        ingredients.find((x) => x.id === ing.id)?.available_stock ?? 0
+      );
 
       return {
         ingredient_id: ing.id,
         name: ing.name,
-        unit: ing.pivot?.unit || ing.unit,
+        unit: ing.unit,
         theoretical_quantity: scaledQty,
         unit_cost: unitCost,
         subtotal,
+        available_apt: round4(availableApt),
+        has_stock: availableApt >= scaledQty,
       };
     });
 
     const baseCost = items.reduce((acc, i) => acc + i.subtotal, 0);
     const wasteVal = baseCost * ((parseFloat(selectedTandaRecipe.waste_percentage) || 0) / 100);
     const totalCost = baseCost + wasteVal;
+    const missingAny = items.some((i) => !i.has_stock);
 
     return {
       items,
@@ -378,13 +434,15 @@ export default function MicroCost({ user }) {
       wasteVal: round2(wasteVal),
       totalCost: round2(totalCost),
       costPerKg: round2(totalCost / target),
+      missingAny,
     };
-  }, [selectedTandaRecipe, tandaTargetKg]);
+  }, [selectedTandaRecipe, tandaTargetKg, ingredients]);
 
   const handleEmitProductionOrder = async () => {
     if (!selectedTandaRecipe || !tandaTargetKg) return;
     setIsEmitting(true);
     setFormError('');
+    setTandaShortages([]);
     try {
       const res = await cost.createProductionOrder({
         recipe_id: selectedTandaRecipe.id,
@@ -397,11 +455,15 @@ export default function MicroCost({ user }) {
       setTandaRecipeId('');
       setTandaTargetKg('');
       setTandaNotes('');
-      setSavedMsg(`Orden ${newOrder.order_code} emitida correctamente. El software queda en pausa esperando el cierre de turno.`);
+      setSavedMsg(res.data.message || `Tanda ${newOrder.order_code} iniciada y descontada a WIP.`);
 
+      fetchBaseData();
       printProductionOrder(newOrder);
     } catch (err) {
-      setFormError(err.response?.data?.message || 'Error al emitir la orden de producción.');
+      if (Array.isArray(err.response?.data?.shortages)) {
+        setTandaShortages(err.response.data.shortages);
+      }
+      setFormError(err.response?.data?.message || 'Error al iniciar la orden de producción.');
     } finally {
       setIsEmitting(false);
     }
@@ -411,48 +473,124 @@ export default function MicroCost({ user }) {
     return productionOrders.filter((o) => o.status === 'in_progress');
   }, [productionOrders]);
 
+  const completedOrders = useMemo(() => {
+    return productionOrders.filter((o) => o.status === 'completed');
+  }, [productionOrders]);
+
+  const totalPhysicalWasteKg = useMemo(() => {
+    return round2(
+      completedOrders.reduce((acc, o) => acc + (parseFloat(o.physical_waste_kg) || 0), 0)
+    );
+  }, [completedOrders]);
+
   const handleSelectOrderToClose = (order) => {
     setSelectedOrderForClose(order);
-    setCloseActualKg(order.target_quantity);
-    const initialConsumed = (order.bom_snapshot || []).map((it) => ({
-      ingredient_id: it.ingredient_id,
-      name: it.name,
-      unit: it.unit,
-      theoretical_quantity: it.theoretical_quantity,
-      actual_quantity: it.theoretical_quantity,
-      unit_cost: it.unit_cost,
-    }));
-    setCloseConsumedItems(initialConsumed);
+    setCloseActualKg(order.target_quantity || '');
+    setClosePhysicalWasteKg('0');
     setCloseNotes('');
+    setFormError('');
   };
 
-  const updateCloseConsumedQty = (index, value) => {
-    const updated = [...closeConsumedItems];
-    updated[index].actual_quantity = value;
-    setCloseConsumedItems(updated);
-  };
+  const wipCloseSummary = useMemo(() => {
+    if (!selectedOrderForClose) {
+      return { rows: [], inputTotalKg: 0, totalRealCost: 0 };
+    }
 
-  const closeFinancials = useMemo(() => {
+    const lotConsumptions = selectedOrderForClose.lot_consumptions || [];
+    let rows = [];
+    let inputTotalKg = 0;
     let totalRealCost = 0;
-    closeConsumedItems.forEach((it) => {
-      const q = parseFloat(it.actual_quantity) || 0;
-      const c = parseFloat(it.unit_cost) || 0;
-      totalRealCost += q * c;
-    });
 
-    const actualYield = parseFloat(closeActualKg) || 0;
-    const realUnitCost = actualYield > 0 ? totalRealCost / actualYield : 0;
+    if (lotConsumptions.length > 0) {
+      rows = lotConsumptions.map((c) => {
+        const qty = parseFloat(c.quantity_used) || 0;
+        const unit = c.ingredient?.unit || 'kg';
+        const cost = parseFloat(c.unit_cost) || 0;
+        const subtotal = round2(qty * cost);
+        const mass = toMassKg(qty, unit);
+        if (mass !== null) inputTotalKg += mass;
+        totalRealCost += subtotal;
+        return {
+          key: `lc-${c.id}`,
+          batch_code: c.raw_batch?.batch_code || 'Lote FEFO',
+          name: c.ingredient?.name || 'Insumo',
+          quantity: round4(qty),
+          unit,
+          unit_cost: cost,
+          subtotal,
+        };
+      });
+    } else {
+      rows = (selectedOrderForClose.bom_snapshot || []).map((s, idx) => {
+        const qty = parseFloat(s.theoretical_quantity) || 0;
+        const unit = s.unit || 'kg';
+        const cost = parseFloat(s.unit_cost) || 0;
+        const subtotal = round2(qty * cost);
+        const mass = toMassKg(qty, unit);
+        if (mass !== null) inputTotalKg += mass;
+        totalRealCost += subtotal;
+        return {
+          key: `snap-${idx}`,
+          batch_code: 'Estimado BOM',
+          name: s.name || 'Insumo',
+          quantity: round4(qty),
+          unit,
+          unit_cost: cost,
+          subtotal,
+        };
+      });
+    }
+
+    if (inputTotalKg <= 0) {
+      inputTotalKg = parseFloat(selectedOrderForClose.target_quantity) || 0;
+    }
 
     return {
+      rows,
+      inputTotalKg: round4(inputTotalKg),
       totalRealCost: round2(totalRealCost),
-      realUnitCost: round2(realUnitCost),
     };
-  }, [closeConsumedItems, closeActualKg]);
+  }, [selectedOrderForClose]);
+
+  const massBalancePreview = useMemo(() => {
+    const inputKg = wipCloseSummary.inputTotalKg;
+    const totalCost = wipCloseSummary.totalRealCost;
+    const actualKg = parseFloat(closeActualKg) || 0;
+    const physicalWasteKg = Math.max(0, parseFloat(closePhysicalWasteKg) || 0);
+    const maxAllowedKg = round4(inputKg * 1.15);
+    const exceedsMax = inputKg > 0 && (actualKg + physicalWasteKg) > maxAllowedKg;
+    const invisibleWasteKg = Math.max(0, round4(inputKg - actualKg - physicalWasteKg));
+    const yieldPct = inputKg > 0 ? round2((actualKg / inputKg) * 100) : 0;
+    const realUnitCost = actualKg > 0 ? round2(totalCost / actualKg) : 0;
+
+    return {
+      inputKg,
+      totalCost,
+      actualKg,
+      physicalWasteKg,
+      maxAllowedKg,
+      exceedsMax,
+      invisibleWasteKg,
+      yieldPct,
+      realUnitCost,
+    };
+  }, [wipCloseSummary, closeActualKg, closePhysicalWasteKg]);
 
   const handleExecuteCloseProduction = async () => {
-    if (!selectedOrderForClose || !closeActualKg) return;
-    if (parseFloat(closeActualKg) <= 0) {
-      setFormError('Digita una cantidad válida de producto terminado obtenido.');
+    if (!selectedOrderForClose) return;
+    const actual = parseFloat(closeActualKg);
+    const physWaste = parseFloat(closePhysicalWasteKg);
+
+    if (Number.isNaN(actual) || actual <= 0) {
+      setFormError('Digita una cantidad válida de Producto Terminado obtenido (> 0).');
+      return;
+    }
+    if (Number.isNaN(physWaste) || physWaste < 0) {
+      setFormError('Digita una Merma Física válida (>= 0 kg).');
+      return;
+    }
+    if (massBalancePreview.exceedsMax) {
+      setFormError(`Balance de masas excedido: Producto Terminado + Merma Física supera el máximo de ${massBalancePreview.maxAllowedKg} kg (115% del WIP ingresado).`);
       return;
     }
 
@@ -460,13 +598,8 @@ export default function MicroCost({ user }) {
     setFormError('');
     try {
       const payload = {
-        actual_quantity: parseFloat(closeActualKg),
-        consumed_items: closeConsumedItems.map((it) => ({
-          ingredient_id: it.ingredient_id,
-          actual_quantity: parseFloat(it.actual_quantity) || 0,
-          theoretical_quantity: parseFloat(it.theoretical_quantity) || 0,
-          unit: it.unit,
-        })),
+        actual_quantity: actual,
+        physical_waste_kg: physWaste,
         notes: closeNotes.trim() || undefined,
       };
 
@@ -475,124 +608,57 @@ export default function MicroCost({ user }) {
 
       setProductionOrders(productionOrders.map((o) => (o.id === updatedOrder.id ? updatedOrder : o)));
       setSelectedOrderForClose(null);
-      setCloseConsumedItems([]);
       setCloseActualKg('');
+      setClosePhysicalWasteKg('0');
+      setCloseNotes('');
       setSavedMsg(res.data.message);
 
-      cost.getIngredients().then((r) => setIngredients(r.data.ingredients || [])).catch(() => {});
+      fetchBaseData();
     } catch (err) {
-      setFormError(err.response?.data?.message || 'Error al ejecutar el cierre de producción.');
+      setFormError(err.response?.data?.message || 'Error al ejecutar el cierre por balance de masas.');
     } finally {
       setIsClosing(false);
     }
   };
 
-  const addWasteRow = () => {
-    setWasteRows([
-      ...wasteRows,
-      { id: Date.now(), ingredient_id: '', quantity: '', unit: 'kg', reason: 'Derrame en piso / transporte', notes: '' },
-    ]);
-  };
-
-  const removeWasteRow = (index) => {
-    if (wasteRows.length <= 1) return;
-    setWasteRows(wasteRows.filter((_, idx) => idx !== index));
-  };
-
-  const updateWasteRow = (index, field, value) => {
-    const updated = [...wasteRows];
-    updated[index] = { ...updated[index], [field]: value };
-
-    if (field === 'ingredient_id') {
-      const found = ingredients.find((i) => i.id === parseInt(value));
-      if (found) {
-        updated[index].unit = found.unit || 'kg';
-      }
-    }
-
-    setWasteRows(updated);
-  };
-
-  const totalWasteLoss = useMemo(() => {
-    return wasteRows.reduce((acc, row) => {
-      const ing = ingredients.find((i) => i.id === parseInt(row.ingredient_id));
-      const qty = parseFloat(row.quantity) || 0;
-      const costPerUnit = parseFloat(ing?.cost_per_unit || 0);
-      return acc + (qty * costPerUnit);
-    }, 0);
-  }, [wasteRows, ingredients]);
-
-  const handleApplyFloorWaste = async () => {
-    const validRows = wasteRows.filter((r) => r.ingredient_id && parseFloat(r.quantity) > 0);
-    if (validRows.length === 0) {
-      setFormError('Digita al menos un insumo con cantidad válida para aplicar la baja de merma.');
-      return;
-    }
-
-    setIsSubmittingWaste(true);
+  const handleSimulate = async (recipeOverride = null, qtyOverride = null) => {
+    const targetRecipe = recipeOverride || selectedRecipe;
+    const targetQty = qtyOverride || simQuantity;
+    if (!targetRecipe || !targetQty) return;
     setFormError('');
     try {
-      const res = await cost.storeFloorWaste({
-        wastes: validRows.map((r) => ({
-          ingredient_id: parseInt(r.ingredient_id),
-          quantity: parseFloat(r.quantity),
-          unit: r.unit,
-          reason: r.reason,
-          notes: r.notes || undefined,
-        })),
-      });
-
-      setSavedMsg(res.data.message);
-      setWasteRows([
-        { id: Date.now(), ingredient_id: '', quantity: '', unit: 'kg', reason: 'Contaminación cruzada', notes: '' },
-        { id: Date.now() + 1, ingredient_id: '', quantity: '', unit: 'litro', reason: 'Derrame en piso / transporte', notes: '' },
-      ]);
-
-      cost.getFloorWastes().then((r) => {
-        setFloorWastes(r.data.wastes || []);
-        setFloorWasteSummary(r.data.summary || null);
-      }).catch(() => {});
-      cost.getIngredients().then((r) => setIngredients(r.data.ingredients || [])).catch(() => {});
-    } catch (err) {
-      setFormError(err.response?.data?.message || 'Error al aplicar las bajas de merma en el inventario.');
-    } finally {
-      setIsSubmittingWaste(false);
-    }
-  };
-
-  const handleSimulate = async () => {
-    if (!selectedRecipe || !simQuantity) return;
-    try {
       const res = await cost.simulateScale({
-        recipe_id: selectedRecipe.id,
-        quantity_kg: parseFloat(simQuantity),
+        recipe_id: targetRecipe.id,
+        quantity_kg: parseFloat(targetQty),
       });
       setSimulation(res.data);
-    } catch (e) {}
+    } catch (err) {
+      setFormError(err.response?.data?.message || 'No se pudo simular la escala.');
+    }
   };
 
   if (!canAccess) {
     return (
-      <div className="flex items-center justify-center h-full bg-cream">
-        <div className="text-center">
-          <div className="text-6xl mb-4"><AppIcon name="lock-fill"  aria-hidden="true" /></div>
-          <h2 className="text-xl font-bold text-slate-900">Acceso Denegado</h2>
-          <p className="text-sm text-slate-500 mt-2">No tienes permisos para acceder al módulo de Producción.</p>
+      <div className="flex items-center justify-center h-full bg-mm-bg">
+        <div className="text-center p-8 bg-mm-surface rounded-2xl border border-mm-border max-w-md mx-4">
+          <div className="text-5xl mb-4 text-mm-dark-surface"><AppIcon name="lock-fill" aria-hidden="true" /></div>
+          <h2 className="text-xl font-bold text-mm-text">Acceso Denegado</h2>
+          <p className="text-sm text-mm-text-muted mt-2">No tienes permisos para acceder al módulo de Producción.</p>
         </div>
       </div>
     );
   }
 
   const meta = VIEW_META[view] || VIEW_META.tablero;
-  const inputClass = 'w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-lime-400 outline-none bg-white transition-all';
-  const labelClass = 'text-xs uppercase tracking-wider text-slate-500 mb-1 block font-semibold';
+  const inputClass = 'w-full px-4 py-2.5 rounded-lg border border-mm-border text-sm focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary outline-none bg-mm-surface transition-all';
+  const labelClass = 'text-xs uppercase tracking-wider text-mm-text-muted mb-1 block font-semibold';
 
   return (
     <div className="space-y-4 md:space-y-6 animate-fade-in pb-10">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{meta.title}</h1>
-          <p className="text-xs sm:text-sm text-slate-500">{meta.desc}</p>
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-mm-text tracking-tight">{meta.title}</h1>
+          <p className="text-xs sm:text-sm text-mm-text-muted">{meta.desc}</p>
         </div>
         <div className="self-start sm:self-auto shrink-0">
           <TechBadge label={meta.badge} color={meta.color} />
@@ -600,107 +666,118 @@ export default function MicroCost({ user }) {
       </div>
 
       {formError && (
-        <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-2xl text-sm flex items-center gap-2 animate-slide-up">
-          <AppIcon name="exclamation-octagon-fill" className="text-lg shrink-0"  aria-hidden="true" />
-          <span>{formError}</span>
+        <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-sm flex items-start gap-2 animate-slide-up">
+          <AppIcon name="exclamation-octagon-fill" className="text-lg shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-1 min-w-0">
+            <p className="font-semibold">{formError}</p>
+            {tandaShortages.length > 0 && (
+              <ul className="text-xs list-disc pl-4 space-y-0.5">
+                {tandaShortages.map((s) => (
+                  <li key={s.ingredient_id} className="tabular-nums">
+                    <strong>{s.name}</strong>: requiere {s.required} {s.unit}, disponible apto {s.available} {s.unit} (faltan <strong>{s.missing} {s.unit}</strong>)
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       )}
       {savedMsg && (
-        <div className="p-4 bg-lime-50 border border-lime-300 text-lime-900 rounded-2xl text-sm flex items-center gap-2 animate-slide-up">
-          <AppIcon name="check-circle-fill" className="text-lg text-[#3F5600] shrink-0"  aria-hidden="true" />
+        <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-sm flex items-center gap-2 animate-slide-up">
+          <AppIcon name="check-circle-fill" className="text-lg text-emerald-600 shrink-0" aria-hidden="true" />
           <span className="font-semibold">{savedMsg}</span>
         </div>
       )}
 
       {view === 'tablero' && (
         <div className="space-y-5">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 md:gap-4">
-            <FreshCard title="Recetas Formuladas" value={recipes.length} subtitle="Fórmulas con BOM" icon="clipboard-data" color="lime" />
-            <FreshCard title="Tandas Activas" value={activeOrdersForClose.length} subtitle="En proceso en cocina" icon="fire" color="terracotta" />
-            <FreshCard title="Tandas Cerradas" value={productionOrders.filter((o) => o.status === 'completed').length} subtitle="Terminadas hoy" icon="check2-all" color="lime" />
-            <FreshCard title="Mermas de Planta" value={formatCOP(floorWasteSummary?.today_total_cost || 0)} subtitle="Bajas registradas hoy" icon="trash3" color="slate" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <FreshCard title="Recetas Formuladas" value={recipes.length} subtitle="Fórmulas con BOM" icon="clipboard-data" color="plum" />
+            <FreshCard title="Tandas Activas (WIP)" value={activeOrdersForClose.length} subtitle="En proceso en cocina" icon="fire" color="terracotta" />
+            <FreshCard title="Tandas Cerradas" value={completedOrders.length} subtitle="Balance de masas aplicado" icon="check2-all" color="plum" />
+            <FreshCard title="Merma Física (OP)" value={`${totalPhysicalWasteKg} kg`} subtitle="Desperdicio físico registrado" icon="scale" color="slate" />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className="bg-white/80 rounded-3xl border border-slate-200 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm uppercase tracking-[0.2em] text-slate-500 font-bold flex items-center gap-2">
-                  <AppIcon name="clock-history" className="text-amber-500"  /> Tandas Activas en Cocina ({activeOrdersForClose.length})
+            <div className="bg-mm-surface rounded-xl border border-mm-border p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xs uppercase tracking-[0.16em] text-mm-text-muted font-bold flex items-center gap-2">
+                  <AppIcon name="clock-history" className="text-amber-500" /> Tandas en Proceso WIP ({activeOrdersForClose.length})
                 </h2>
                 <button
                   onClick={() => navigate('/cost/tandas')}
-                  className="text-xs font-bold text-lime-600 hover:text-lime-700 flex items-center gap-1"
+                  className="text-xs font-bold text-mm-primary hover:text-mm-primary-hover flex items-center gap-1 cursor-pointer"
                 >
-                  <AppIcon name="plus-circle"  /> Nueva Tanda
+                  <AppIcon name="plus-circle" /> Nueva Tanda WIP
                 </button>
               </div>
 
               <div className="space-y-3">
                 {activeOrdersForClose.map((order) => (
-                  <div key={order.id} className="p-4 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <span className="text-xs font-mono font-bold text-slate-900 bg-white px-2 py-0.5 rounded border">
+                  <div key={order.id} className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-xs font-mono font-bold text-mm-text bg-mm-surface px-2 py-0.5 rounded border border-mm-border">
                           {order.order_code}
                         </span>
-                        <p className="font-bold text-slate-900 text-sm mt-1">{order.recipe?.name}</p>
+                        <p className="font-bold text-mm-text text-sm mt-1 truncate">{order.recipe?.name}</p>
                       </div>
-                      <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                      <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200 tabular-nums shrink-0">
                         Meta: {order.target_quantity} {order.target_unit}
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between pt-2 border-t border-amber-200/60 text-xs">
-                      <span className="text-slate-500">Costo Teórico: {formatCOP(order.theoretical_cost)}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-amber-200/60 text-xs">
+                      <span className="text-mm-text-secondary tabular-nums">Valor WIP Descontado: {formatCOP(order.theoretical_cost)}</span>
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() => printProductionOrder(order)}
-                          className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 flex items-center gap-1"
+                          className="px-2.5 py-1 rounded-lg bg-mm-surface border border-mm-border text-mm-text-secondary font-semibold hover:bg-mm-bg flex items-center gap-1 cursor-pointer"
                         >
-                          <AppIcon name="printer"  /> Re-imprimir
+                          <AppIcon name="printer" /> Hoja Ruta
                         </button>
                         <button
                           onClick={() => {
                             handleSelectOrderToClose(order);
                             navigate('/cost/cierre');
                           }}
-                          className="px-3 py-1 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800 flex items-center gap-1"
+                          className="px-3 py-1 rounded-lg bg-mm-primary text-white font-bold hover:bg-mm-primary-hover flex items-center gap-1 cursor-pointer"
                         >
-                          <AppIcon name="check2"  /> Cerrar Tanda
+                          <AppIcon name="check2" /> Cerrar Tanda
                         </button>
                       </div>
                     </div>
                   </div>
                 ))}
                 {activeOrdersForClose.length === 0 && (
-                  <p className="text-sm text-slate-400 text-center py-6">No hay tandas en proceso en este momento.</p>
+                  <p className="text-sm text-mm-text-muted text-center py-6">No hay tandas WIP activas en este momento.</p>
                 )}
               </div>
             </div>
 
-            <div className="bg-white/80 rounded-3xl border border-slate-200 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm uppercase tracking-[0.2em] text-slate-500 font-bold flex items-center gap-2">
-                  <AppIcon name="egg-fried" className="text-lime-600"  /> Catálogo Rápido de Recetas
+            <div className="bg-mm-surface rounded-xl border border-mm-border p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xs uppercase tracking-[0.16em] text-mm-text-muted font-bold flex items-center gap-2">
+                  <AppIcon name="egg-fried" className="text-mm-primary" /> Catálogo Rápido de Recetas
                 </h2>
                 <button
                   onClick={() => navigate('/cost/recetas')}
-                  className="text-xs font-bold text-lime-600 hover:text-lime-700 flex items-center gap-1"
+                  className="text-xs font-bold text-mm-primary hover:text-mm-primary-hover flex items-center gap-1 cursor-pointer"
                 >
-                  <AppIcon name="sliders"  /> Ver Todas / Formular
+                  <AppIcon name="sliders" /> Ver Todas / Simular
                 </button>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 {recipes.slice(0, 4).map((recipe) => (
-                  <div key={recipe.id} className="p-3.5 rounded-2xl border border-slate-200 bg-white/60 flex items-center justify-between gap-3">
-                    <div>
-                      <p className="font-bold text-slate-900 text-sm">{recipe.name}</p>
-                      <p className="text-xs text-slate-500">
-                        Merma: {recipe.waste_percentage}% · {recipe.ingredients?.length || 0} insumos
+                  <div key={recipe.id} className="p-3.5 rounded-xl border border-mm-border bg-mm-bg/60 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-bold text-mm-text text-sm truncate">{recipe.name}</p>
+                      <p className="text-xs text-mm-text-muted tabular-nums">
+                        Base: {recipe.base_yield_kg || 1} kg · Vida útil: {recipe.shelf_life_days || 15}d · Merma: {recipe.waste_percentage}%
                       </p>
                     </div>
-                    <span className="text-xs font-mono font-bold bg-lime-400/20 text-[#2D3F00] px-2.5 py-1 rounded-lg border border-lime-300 whitespace-nowrap">
+                    <span className="text-xs num-clean font-bold bg-mm-primary/10 text-mm-primary px-2.5 py-1 rounded-lg border border-mm-primary/25 whitespace-nowrap shrink-0">
                       {formatCOP(recipe.total_cost || 0)}
                     </span>
                   </div>
@@ -712,278 +789,511 @@ export default function MicroCost({ user }) {
       )}
 
       {view === 'recetas' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 bg-white/90 rounded-3xl border border-slate-200 p-5 md:p-6 space-y-5 shadow-sm">
-            <div className="border-b border-slate-100 pb-3">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <AppIcon name="pencil-square" className="text-lime-600"  /> Formulación de la Receta (BOM)
-              </h2>
-              <p className="text-xs text-slate-500">
-                Estructura de costos matemáticos. Digita las cantidades netas requeridas y la merma esperada.
-              </p>
-            </div>
+        <div className="space-y-5">
+          <div className="inline-flex flex-wrap rounded-xl bg-mm-bg p-1 border border-mm-border text-xs font-bold gap-1">
+            <button
+              type="button"
+              onClick={() => setRecipeTab('catalogo')}
+              className={`px-4 py-2 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                recipeTab === 'catalogo' ? 'bg-mm-primary text-white' : 'text-mm-text-secondary hover:text-mm-text'
+              }`}
+            >
+              <AppIcon name="egg-fried" size={14} />
+              Formulación & Catálogo BOM
+            </button>
+            <button
+              type="button"
+              onClick={() => setRecipeTab('simulador')}
+              className={`px-4 py-2 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                recipeTab === 'simulador' ? 'bg-mm-primary text-white' : 'text-mm-text-secondary hover:text-mm-text'
+              }`}
+            >
+              <AppIcon name="calculator" size={14} />
+              Simulador de Escala & Margen
+            </button>
+          </div>
 
-            <form onSubmit={handleSaveRecipe} className="space-y-4">
-              <div>
-                <label className={labelClass}>Nombre de la Receta / Producto</label>
-                <input
-                  type="text"
-                  value={recipeName}
-                  onChange={(e) => setRecipeName(e.target.value)}
-                  placeholder="Ej: Pollo con Soya Especial"
-                  className={inputClass}
-                  disabled={!canCreate}
-                />
-              </div>
-
-              <div className="relative">
-                <label className={labelClass}>Buscador Predictivo de Insumos</label>
-                <div className="relative">
-                  <AppIcon name="search" className="absolute left-3.5 top-3 text-slate-400 text-sm"  />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={ingredientSearch}
-                    onChange={(e) => {
-                      setIngredientSearch(e.target.value);
-                      setIsSearchOpen(true);
-                    }}
-                    onFocus={() => setIsSearchOpen(true)}
-                    placeholder="Escribe el nombre del insumo (ej: Cebolla, Pollo, Arroz)..."
-                    className={`${inputClass} pl-10`}
-                    disabled={!canCreate}
-                  />
+          {recipeTab === 'catalogo' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-7 bg-mm-surface rounded-xl border border-mm-border p-5 md:p-6 space-y-5">
+                <div className="border-b border-mm-border pb-3">
+                  <h2 className="text-base font-bold text-mm-text flex items-center gap-2">
+                    <AppIcon name="pencil-square" className="text-mm-primary" /> Formulación de la Receta (BOM)
+                  </h2>
+                  <p className="text-xs text-mm-text-muted">
+                    Estructura matemática con unidades controladas, rendimiento base, vida útil del lote PT y tolerancia de merma.
+                  </p>
                 </div>
 
-                {isSearchOpen && filteredSearchIngredients.length > 0 && (
-                  <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden divide-y divide-slate-100 animate-slide-up">
-                    {filteredSearchIngredients.map((ing) => (
-                      <button
-                        type="button"
-                        key={ing.id}
-                        onClick={() => addIngredientToBom(ing)}
-                        className="w-full text-left px-4 py-2.5 hover:bg-lime-50/80 transition-colors flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <p className="font-bold text-slate-900">{ing.name}</p>
-                          <p className="text-[10px] text-slate-400 uppercase">Unidad: {ing.unit}</p>
-                        </div>
-                        <span className="font-mono font-bold text-lime-700 bg-lime-100 px-2 py-0.5 rounded">
-                          {formatUnitCOP(ing.cost_per_unit, ing.unit)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className={labelClass}>Insumos en la Fórmula ({bomItems.length})</label>
-                  <span className="text-[11px] text-slate-400">Cantidad Neta y Unidad Exacta</span>
-                </div>
-
-                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                  {bomItems.map((item, index) => {
-                    const lineSubtotal = (parseFloat(item.quantity) || 0) * (parseFloat(item.unit_cost) || 0);
-                    return (
-                      <div key={item.ingredient_id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-900">{item.name}</span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-mono text-slate-500">
-                              {formatUnitCOP(item.unit_cost, item.unit)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => removeBomItem(index)}
-                              className="text-slate-400 hover:text-rose-600 transition-colors p-1"
-                              title="Remover insumo"
-                            >
-                              <AppIcon name="trash3"  />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-12 gap-2 items-center">
-                          <div className="col-span-5">
-                            <label className="text-[10px] text-slate-400 uppercase font-semibold block mb-0.5">Cantidad Neta</label>
-                            <input
-                              type="number"
-                              step="0.001"
-                              min="0.001"
-                              value={item.quantity}
-                              onChange={(e) => updateBomItem(index, 'quantity', e.target.value)}
-                              placeholder="0.00"
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono font-bold bg-white outline-none focus:ring-1 focus:ring-lime-400"
-                            />
-                          </div>
-                          <div className="col-span-3">
-                            <label className="text-[10px] text-slate-400 uppercase font-semibold block mb-0.5">Unidad</label>
-                            <input
-                              type="text"
-                              value={item.unit}
-                              onChange={(e) => updateBomItem(index, 'unit', e.target.value)}
-                              className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-white outline-none"
-                            />
-                          </div>
-                          <div className="col-span-4 text-right">
-                            <label className="text-[10px] text-slate-400 uppercase font-semibold block mb-0.5">Subtotal</label>
-                            <span className="text-xs font-mono font-bold text-slate-900">
-                              {formatCOP(lineSubtotal)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {bomItems.length === 0 && (
-                    <div className="p-6 border-2 border-dashed border-slate-200 rounded-2xl text-center text-xs text-slate-400">
-                      Usa el buscador predictivo arriba para agregar los insumos de esta receta.
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <form onSubmit={handleSaveRecipe} className="space-y-4">
                   <div>
-                    <label className={labelClass}>% Merma Cocción / Limpieza</label>
-                    <div className="flex items-center gap-2">
+                    <label className={labelClass}>Nombre de la Receta / Producto</label>
+                    <input
+                      type="text"
+                      value={recipeName}
+                      onChange={(e) => setRecipeName(e.target.value)}
+                      placeholder="Ej: Chorizo Artesanal de Cerdo"
+                      className={inputClass}
+                      disabled={!canCreate}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className={labelClass}>Rendimiento Base (kg)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={baseYieldKg}
+                        onChange={(e) => setBaseYieldKg(e.target.value)}
+                        placeholder={theoreticalBomSummary.totalWeight > 0 ? String(theoreticalBomSummary.totalWeight) : 'Auto'}
+                        className={inputClass}
+                        disabled={!canCreate}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Vida Útil PT (días)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="3650"
+                        value={shelfLifeDays}
+                        onChange={(e) => setShelfLifeDays(e.target.value)}
+                        className={inputClass}
+                        disabled={!canCreate}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Tolerancia Merma (%)</label>
                       <input
                         type="number"
                         min="0"
                         max="100"
                         step="0.1"
-                        value={wastePercentage}
-                        onChange={(e) => setWastePercentage(e.target.value)}
-                        className={`${inputClass} font-bold`}
+                        value={wasteTolerancePct}
+                        onChange={(e) => setWasteTolerancePct(e.target.value)}
+                        className={inputClass}
+                        disabled={!canCreate}
                       />
-                      <span className="text-sm font-bold text-slate-500">%</span>
                     </div>
                   </div>
 
-                  <div className="bg-lime-50/70 border border-lime-200 p-3 rounded-2xl text-right">
-                    <p className="text-[10px] uppercase font-bold text-[#3F5600] tracking-wider">Costo Teórico / kg</p>
-                    <p className="text-xl font-black text-[#2D3F00] font-mono">
-                      {formatCOP(theoreticalBomSummary.costPerKg)} / kg
-                    </p>
-                    <p className="text-[10px] text-slate-500">
-                      Peso Base: {theoreticalBomSummary.totalWeight} kg · Total: {formatCOP(theoreticalBomSummary.totalCost)}
-                    </p>
+                  <div className="relative">
+                    <label className={labelClass}>Buscador Predictivo de Insumos</label>
+                    <div className="relative">
+                      <AppIcon name="search" className="absolute left-3.5 top-3 text-mm-text-muted text-sm" />
+                      <input
+                        ref={searchInputRef}
+                        type="text"
+                        value={ingredientSearch}
+                        onChange={(e) => {
+                          setIngredientSearch(e.target.value);
+                          setIsSearchOpen(true);
+                        }}
+                        onFocus={() => setIsSearchOpen(true)}
+                        placeholder="Escribe el nombre o SKU del insumo (ej: Cebolla, Pollo, SKU-001)..."
+                        className={`${inputClass} pl-10`}
+                        disabled={!canCreate}
+                      />
+                    </div>
+
+                    {isSearchOpen && filteredSearchIngredients.length > 0 && (
+                      <div className="absolute z-20 left-0 right-0 mt-1 bg-mm-surface border border-mm-border rounded-xl shadow-lg overflow-hidden divide-y divide-mm-border/60 animate-slide-up">
+                        {filteredSearchIngredients.map((ing) => (
+                          <button
+                            type="button"
+                            key={ing.id}
+                            onClick={() => addIngredientToBom(ing)}
+                            className="w-full text-left px-4 py-2.5 hover:bg-mm-primary/5 transition-colors flex items-center justify-between gap-2 text-xs cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-bold text-mm-text truncate">
+                                {ing.sku ? <span className="font-mono text-mm-text-muted mr-1.5">[{ing.sku}]</span> : null}
+                                {ing.name}
+                              </span>
+                              <span className="text-[10px] text-mm-text-muted uppercase num-clean block">
+                                Unidad base: {ing.unit} · Stock apto: {round4(ing.available_stock ?? 0)} {ing.unit}
+                              </span>
+                            </div>
+                            <span className="num-clean font-bold text-mm-primary bg-mm-primary/10 px-2 py-0.5 rounded shrink-0">
+                              {formatUnitCOP(ing.cost_per_unit, ing.unit)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className={labelClass}>Insumos en la Fórmula ({bomItems.length})</label>
+                      <span className="text-[11px] text-mm-text-muted">Unidad controlada por tipo</span>
+                    </div>
+
+                    <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                      {bomItems.map((item, index) => {
+                        const qtyInBase = convertUnitQty(item.quantity, item.unit, item.base_unit);
+                        const lineSubtotal = qtyInBase * (parseFloat(item.unit_cost) || 0);
+                        const unitOptions = compatibleUnitsFor(item.base_unit);
+
+                        return (
+                          <div key={item.ingredient_id} className="p-3 rounded-xl bg-mm-bg border border-mm-border space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-mm-text truncate">{item.name}</span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-[11px] num-clean text-mm-text-muted font-medium">
+                                  {formatUnitCOP(item.unit_cost, item.base_unit)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => removeBomItem(index)}
+                                  className="text-mm-text-muted hover:text-rose-600 transition-colors p-1 cursor-pointer"
+                                  title="Remover insumo"
+                                >
+                                  <AppIcon name="trash3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-12 gap-2 items-center">
+                              <div className="col-span-5">
+                                <label className="text-[10px] text-mm-text-muted uppercase font-semibold block mb-0.5">Cantidad Neta</label>
+                                <input
+                                  type="number"
+                                  step="0.001"
+                                  min="0.001"
+                                  value={item.quantity}
+                                  onChange={(e) => updateBomItem(index, 'quantity', e.target.value)}
+                                  placeholder="0.00"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-mm-border text-xs num-clean font-bold bg-mm-surface outline-none focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary"
+                                />
+                              </div>
+                              <div className="col-span-3">
+                                <label className="text-[10px] text-mm-text-muted uppercase font-semibold block mb-0.5">Unidad</label>
+                                <select
+                                  value={item.unit}
+                                  onChange={(e) => updateBomItem(index, 'unit', e.target.value)}
+                                  className="w-full px-2 py-1.5 rounded-lg border border-mm-border text-xs font-semibold bg-mm-surface outline-none focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary"
+                                >
+                                  {unitOptions.map((opt) => (
+                                    <option key={opt} value={opt}>{opt}</option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="col-span-4 text-right">
+                                <label className="text-[10px] text-mm-text-muted uppercase font-semibold block mb-0.5">Subtotal</label>
+                                <span className="text-xs num-clean font-bold text-mm-text">
+                                  {formatCOP(lineSubtotal)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {bomItems.length === 0 && (
+                        <div className="p-6 border border-dashed border-mm-border bg-mm-bg/60 rounded-xl text-center text-xs text-mm-text-muted">
+                          Usa el buscador predictivo arriba para agregar los insumos de esta receta.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-mm-border space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                      <div>
+                        <label className={labelClass}>% Merma Técnica Esperada</label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.1"
+                            value={wastePercentage}
+                            onChange={(e) => setWastePercentage(e.target.value)}
+                            className={`${inputClass} font-bold num-clean`}
+                          />
+                          <span className="text-sm font-bold text-mm-text-muted">%</span>
+                        </div>
+                      </div>
+
+                      <div className="bg-mm-primary/5 border border-mm-primary/25 p-3 rounded-xl text-right num-clean">
+                        <p className="text-[10px] uppercase font-bold text-mm-primary tracking-wider">Costo Teórico / kg</p>
+                        <p className="text-xl font-bold text-mm-text num-clean">
+                          {formatCOP(theoreticalBomSummary.costPerKg)} / kg
+                        </p>
+                        <p className="text-[10px] text-mm-text-muted">
+                          Rend. Base: {theoreticalBomSummary.totalWeight} kg · Total: {formatCOP(theoreticalBomSummary.totalCost)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {canCreate && (
+                      <button
+                        type="submit"
+                        className="w-full py-3 rounded-lg bg-mm-primary text-white font-bold text-sm hover:bg-mm-primary-hover transition-all flex items-center justify-center gap-2 cursor-pointer btn-press"
+                      >
+                        <AppIcon name="save2" /> Guardar Formulación de Receta (BOM)
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
+
+              <div className="lg:col-span-5 space-y-4">
+                <div className="bg-mm-surface rounded-xl border border-mm-border p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs uppercase tracking-[0.16em] text-mm-text-muted font-bold">
+                      Catálogo de Recetas ({recipes.length})
+                    </h2>
+                    <span className="text-[11px] text-mm-text-muted font-medium">BOM Estándar</span>
+                  </div>
+
+                  <div className="space-y-3 max-h-[750px] overflow-y-auto pr-1">
+                    {recipes.map((recipe) => {
+                      const check = recipe.stock_check;
+                      const enough = check?.sufficient;
+                      const isExpanded = expandedRecipeId === recipe.id;
+
+                      return (
+                        <div key={recipe.id} className="p-4 rounded-xl border border-mm-border bg-mm-bg/40 space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-bold text-mm-text text-base truncate">{recipe.name}</p>
+                              <div className="flex flex-wrap items-center gap-2 mt-1">
+                                <span className="text-xs num-clean font-bold bg-mm-primary/10 text-mm-primary px-2 py-0.5 rounded border border-mm-primary/25">
+                                  {formatCOP(recipe.total_cost || 0)}
+                                </span>
+                                <span className="text-[11px] text-mm-text-muted tabular-nums">
+                                  Rend. Base: {recipe.base_yield_kg || 1} kg · Vida: {recipe.shelf_life_days || 15}d · Tol: {recipe.waste_tolerance_pct || 3}%
+                                </span>
+                              </div>
+                            </div>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${enough ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-rose-50 border-rose-200 text-rose-700'}`}>
+                              {enough ? 'Con stock' : 'Faltan insumos'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedRecipeId(isExpanded ? null : recipe.id)}
+                              className="text-xs font-semibold text-mm-text-secondary hover:text-mm-text flex items-center gap-1 py-1 px-2.5 rounded-lg bg-mm-surface border border-mm-border hover:bg-slate-50 transition-all cursor-pointer"
+                            >
+                              <AppIcon name={isExpanded ? 'chevron-up' : 'chevron-down'} />
+                              {isExpanded ? 'Ocultar BOM' : 'Ver Insumos (BOM)'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedRecipe(recipe);
+                                const suggestedQty = String(Math.max(100, Math.round(parseFloat(recipe.base_yield_kg) || 100)));
+                                setSimQuantity(suggestedQty);
+                                setRecipeTab('simulador');
+                                handleSimulate(recipe, suggestedQty);
+                              }}
+                              className="text-xs font-bold text-mm-primary bg-mm-primary/10 hover:bg-mm-primary/15 border border-mm-primary/25 py-1 px-2.5 rounded-lg flex items-center gap-1 transition-all cursor-pointer"
+                            >
+                              <AppIcon name="calculator" size={12} />
+                              Simular Escala
+                            </button>
+                          </div>
+
+                          {isExpanded && (
+                            <div className="mt-2 p-3 bg-mm-surface rounded-lg border border-mm-border text-xs animate-slide-up space-y-2 overflow-x-auto">
+                              <p className="font-bold text-mm-text text-[10px] uppercase tracking-wider">
+                                Estructura de Insumos (BOM)
+                              </p>
+                              <table className="w-full text-left">
+                                <thead>
+                                  <tr className="border-b border-mm-border text-[10px] text-mm-text-muted uppercase">
+                                    <th className="pb-1">Insumo</th>
+                                    <th className="pb-1">Cant.</th>
+                                    <th className="pb-1">Costo Base</th>
+                                    <th className="pb-1 text-right">Subtotal</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-mm-border/60">
+                                  {(recipe.ingredients || []).map((ing) => {
+                                    const q = parseFloat(ing.pivot?.quantity) || 0;
+                                    const u = ing.pivot?.unit || ing.unit;
+                                    const qtyInBase = convertUnitQty(q, u, ing.unit);
+                                    const c = parseFloat(ing.pivot?.unit_cost || ing.cost_per_unit || 0);
+                                    return (
+                                      <tr key={ing.id} className="text-mm-text-secondary num-clean">
+                                        <td className="py-1 font-medium">{ing.name}</td>
+                                        <td className="py-1">{q} {u}</td>
+                                        <td className="py-1 text-[11px]">{formatUnitCOP(c, ing.unit)}</td>
+                                        <td className="py-1 font-bold text-right">{formatCOP(qtyInBase * c)}</td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                              <div className="pt-1.5 border-t border-mm-border flex justify-between items-center text-[11px] num-clean">
+                                <span className="text-mm-text-muted">Merma técnica ({recipe.waste_percentage}%)</span>
+                                <span className="font-bold text-mm-text">Total: {formatCOP(recipe.total_cost || 0, true)}</span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {recipeTab === 'simulador' && (
+            <div className="max-w-4xl bg-mm-surface rounded-xl border border-mm-border p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xs uppercase tracking-[0.16em] text-mm-text-muted font-bold">Simulador de Escala de Cocina</h2>
+                <button
+                  type="button"
+                  onClick={() => setRecipeTab('catalogo')}
+                  className="text-xs font-bold text-mm-primary hover:text-mm-primary-hover cursor-pointer"
+                >
+                  ← Volver al Catálogo BOM
+                </button>
+              </div>
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className={labelClass}>Receta Base</label>
+                    <select
+                      value={selectedRecipe?.id || ''}
+                      onChange={(e) => {
+                        const r = recipes.find((x) => x.id === parseInt(e.target.value, 10));
+                        setSelectedRecipe(r || null);
+                        setSimulation(null);
+                      }}
+                      className={inputClass}
+                    >
+                      <option value="">Seleccionar receta...</option>
+                      {recipes.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} (Base: {r.base_yield_kg || 1} kg)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelClass}>Cantidad Objetivo (kg)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      value={simQuantity}
+                      onChange={(e) => { setSimQuantity(e.target.value); setSimulation(null); }}
+                      placeholder="Ej: 100"
+                      className={inputClass}
+                    />
                   </div>
                 </div>
 
-                {canCreate && (
-                  <button
-                    type="submit"
-                    className="w-full py-3 rounded-xl bg-slate-900 text-lime-400 font-bold text-sm hover:bg-slate-800 transition-all shadow-md flex items-center justify-center gap-2"
-                  >
-                    <AppIcon name="save2"  /> Guardar Formulación de Receta (BOM)
-                  </button>
-                )}
-              </div>
-            </form>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => handleSimulate()}
+                  disabled={!selectedRecipe || !simQuantity}
+                  className="w-full bg-mm-primary hover:bg-mm-primary-hover disabled:opacity-40 text-white py-3 rounded-lg font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer btn-press"
+                >
+                  <AppIcon name="calculator-fill" /> SIMULAR ESCALA Y COSTOS
+                </button>
 
-          <div className="lg:col-span-5 space-y-4">
-            <div className="bg-white/80 rounded-3xl border border-slate-200 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm uppercase tracking-[0.2em] text-slate-500 font-bold">
-                  Catálogo de Recetas ({recipes.length})
-                </h2>
-                <span className="text-[11px] text-slate-400 font-mono">Costeo estándar</span>
-              </div>
+                {simulation && (
+                  <div className="bg-mm-dark-surface rounded-2xl p-5 text-white border border-mm-sidebar-mid animate-slide-up space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs uppercase tracking-wider text-emerald-200 font-bold">
+                        Resultado de Simulación ({simulation.recipe_name})
+                      </h3>
+                      <span className="text-xs num-clean font-bold text-white bg-mm-primary px-3 py-1 rounded-lg">
+                        Lote Objetivo: {simulation.target_quantity_kg} kg
+                      </span>
+                    </div>
 
-              <div className="space-y-3 max-h-[750px] overflow-y-auto pr-1">
-                {recipes.map((recipe) => {
-                  const check = recipe.stock_check;
-                  const enough = check?.sufficient;
-                  const isExpanded = expandedRecipeId === recipe.id;
-
-                  return (
-                    <div key={recipe.id} className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3 shadow-xs">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-bold text-slate-900 text-base">{recipe.name}</p>
-                          <div className="flex flex-wrap items-center gap-2 mt-1">
-                            <span className="text-xs font-mono font-bold bg-lime-400/20 text-[#2D3F00] px-2 py-0.5 rounded border border-lime-300">
-                              {formatCOP(recipe.total_cost || 0)}
-                            </span>
-                            <span className="text-xs text-slate-500">
-                              Merma: {recipe.waste_percentage}% · {recipe.ingredients?.length || 0} insumos
-                            </span>
-                          </div>
-                        </div>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${enough ? 'bg-lime-50 border-lime-300 text-[#3F5600]' : 'bg-red-50 border-red-300 text-[#A44B1F]'}`}>
-                          {enough ? 'Con stock' : 'Faltan insumos'}
-                        </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm num-clean">
+                      <div className="p-3 bg-white/5 rounded-xl border border-white/10 min-w-0">
+                        <span className="text-white/65 text-xs block mb-1">Costo Total Lote:</span>
+                        <p className="font-bold text-white text-base break-words">{formatCOP(simulation.total_cost)}</p>
                       </div>
-
-                      <div>
-                        <button
-                          onClick={() => setExpandedRecipeId(isExpanded ? null : recipe.id)}
-                          className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1 py-1 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 transition-all"
-                        >
-                          <AppIcon name={isExpanded ? 'chevron-up' : 'chevron-down'} className={`-${isExpanded ? 'chevron-up' : 'chevron-down'}`}  />
-                          {isExpanded ? 'Ocultar Estructura' : 'Ver Impacto de Insumos (BOM)'}
-                        </button>
-
-                        {isExpanded && (
-                          <div className="mt-3 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs animate-slide-up space-y-2">
-                            <p className="font-bold text-slate-800 text-[10px] uppercase tracking-wider">
-                              Estructura de Insumos (BOM)
-                            </p>
-                            <table className="w-full text-left">
-                              <thead>
-                                <tr className="border-b border-slate-200 text-[10px] text-slate-400 uppercase">
-                                  <th className="pb-1">Insumo</th>
-                                  <th className="pb-1">Cant.</th>
-                                  <th className="pb-1">Costo Unit.</th>
-                                  <th className="pb-1 text-right">Subtotal</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100">
-                                {(recipe.ingredients || []).map((ing) => {
-                                  const q = parseFloat(ing.pivot?.quantity) || 0;
-                                  const c = parseFloat(ing.pivot?.unit_cost || ing.cost_per_unit || 0);
-                                  return (
-                                    <tr key={ing.id} className="text-slate-700">
-                                      <td className="py-1 font-medium">{ing.name}</td>
-                                      <td className="py-1">{q} {ing.pivot?.unit || ing.unit}</td>
-                                      <td className="py-1 font-mono text-[11px]">{formatUnitCOP(c, ing.unit)}</td>
-                                      <td className="py-1 font-mono font-bold text-right">{formatCOP(q * c)}</td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                            <div className="pt-1.5 border-t border-slate-200 flex justify-between items-center text-[11px]">
-                              <span className="text-slate-500">Merma ({recipe.waste_percentage}%): +{formatCOP((recipe.total_cost || 0) * (recipe.waste_percentage / 100))}</span>
-                              <span className="font-bold text-slate-900">Total: {formatCOP(recipe.total_cost || 0, true)}</span>
-                            </div>
-                          </div>
-                        )}
+                      <div className="p-3 bg-white/5 rounded-xl border border-white/10 min-w-0">
+                        <span className="text-white/65 text-xs block mb-1">Costo Unitario / kg:</span>
+                        <p className="font-bold text-emerald-300 text-base break-words">{formatUnitCOP(simulation.cost_per_kg, 'kg')}</p>
+                      </div>
+                      <div className="p-3 bg-white/5 rounded-xl border border-white/10 min-w-0">
+                        <span className="text-white/65 text-xs block mb-1">Costo de Merma:</span>
+                        <p className="font-bold text-amber-300 text-base break-words">{formatCOP(simulation.total_waste_cost)}</p>
+                      </div>
+                      <div className="p-3 bg-white/5 rounded-xl border border-white/10 min-w-0">
+                        <span className="text-white/65 text-xs block mb-1">Precio Sugerido (+30%):</span>
+                        <p className="font-bold text-emerald-300 text-base break-words">{formatCOP(simulation.selling_price)}</p>
                       </div>
                     </div>
-                  );
-                })}
+
+                    <div className="bg-white/5 rounded-xl p-3 border border-white/10 space-y-2">
+                      <p className="text-xs uppercase tracking-wider font-bold text-emerald-200">
+                        Impacto de Insumos en la Tanda Simulada (Lotes Aptos FEFO)
+                      </p>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-white/10 text-[10px] text-white/60 uppercase tracking-wider">
+                              <th className="pb-2">Insumo</th>
+                              <th className="pb-2">Requerido</th>
+                              <th className="pb-2">Costo Unit.</th>
+                              <th className="pb-2">Impacto Total</th>
+                              <th className="pb-2">% Costo</th>
+                              <th className="pb-2">Stock Apto</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-white/5 num-clean">
+                            {(simulation.ingredients || []).map((ing) => {
+                              const total = Number(simulation.total_cost) || 1;
+                              const pct = ((Number(ing.scaled_cost) / total) * 100).toFixed(1);
+                              return (
+                                <tr key={ing.ingredient_id} className="text-white/85">
+                                  <td className="py-2.5 font-semibold text-white">{ing.name}</td>
+                                  <td className="py-2.5 font-semibold">{ing.scaled_quantity} {ing.unit}</td>
+                                  <td className="py-2.5 text-white/75">{formatUnitCOP(ing.unit_cost, ing.unit)}</td>
+                                  <td className="py-2.5 font-bold text-emerald-300">{formatCOP(ing.scaled_cost)}</td>
+                                  <td className="py-2.5 font-bold text-white">{pct}%</td>
+                                  <td className="py-2.5">
+                                    {ing.has_stock ? (
+                                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded">
+                                        <AppIcon name="check-circle-fill" className="text-xs" /> {ing.available_in_stock} {ing.unit}
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-300 bg-rose-500/15 px-2 py-0.5 rounded">
+                                        <AppIcon name="x-circle-fill" className="text-xs" /> Falta ({ing.available_in_stock} {ing.unit})
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
       {view === 'tandas' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 bg-white/90 rounded-3xl border border-slate-200 p-5 md:p-6 space-y-5 shadow-sm">
-            <div className="border-b border-slate-100 pb-3">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <AppIcon name="printer" className="text-lime-600"  /> Emisión de Orden de Producción (Alistamiento Físico)
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-7 bg-mm-surface rounded-xl border border-mm-border p-5 md:p-6 space-y-5">
+            <div className="border-b border-mm-border pb-3">
+              <h2 className="text-base font-bold text-mm-text flex items-center gap-2">
+                <AppIcon name="printer" className="text-mm-primary" /> Iniciar Tanda (Tránsito Inmediato a WIP)
               </h2>
-              <p className="text-xs text-slate-500">
-                Selecciona la receta y la meta del día. El sistema verifica el stock e imprime la hoja física para el operario de cocina.
+              <p className="text-xs text-mm-text-muted">
+                Al iniciar la tanda, el sistema valida el stock apto FEFO (sin vencidos ni cuarentena), descuenta las materias primas a Inventario en Proceso (WIP) e imprime la hoja de ruta para planta.
               </p>
             </div>
 
@@ -992,28 +1302,28 @@ export default function MicroCost({ user }) {
                 <label className={labelClass}>Receta a Producir</label>
                 <select
                   value={tandaRecipeId}
-                  onChange={(e) => setTandaRecipeId(e.target.value)}
+                  onChange={(e) => { setTandaRecipeId(e.target.value); setTandaShortages([]); setFormError(''); }}
                   className={inputClass}
                 >
                   <option value="">Selecciona una receta del catálogo...</option>
                   {recipes.map((r) => (
                     <option key={r.id} value={r.id}>
-                      {r.name} (Merma: {r.waste_percentage}%)
+                      {r.name} (Base: {r.base_yield_kg || 1} kg · Merma: {r.waste_percentage}%)
                     </option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label className={labelClass}>Meta de Producción del Día (kg / Litros)</label>
+                <label className={labelClass}>Meta de Producción del Turno (kg)</label>
                 <input
                   type="number"
                   min="0.1"
                   step="0.1"
                   value={tandaTargetKg}
-                  onChange={(e) => setTandaTargetKg(e.target.value)}
-                  placeholder="Ej: 200"
-                  className={`${inputClass} text-base font-bold`}
+                  onChange={(e) => { setTandaTargetKg(e.target.value); setTandaShortages([]); }}
+                  placeholder="Ej: 100"
+                  className={`${inputClass} text-base font-bold num-clean`}
                 />
               </div>
 
@@ -1023,39 +1333,47 @@ export default function MicroCost({ user }) {
                   rows="2"
                   value={tandaNotes}
                   onChange={(e) => setTandaNotes(e.target.value)}
-                  placeholder="Ej: Cocinar en marmita principal #2. Despachar a bodega de enfriamiento antes de las 16:00."
+                  placeholder="Ej: Procesar en línea #1. Empacar y enviar a cava de producto terminado."
                   className={inputClass}
                 />
               </div>
 
               {explodedTandaBom && (
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-3 animate-slide-up">
+                <div className="bg-mm-bg rounded-2xl p-4 border border-mm-border space-y-3 animate-slide-up">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                      Explosión de Insumos para {tandaTargetKg} kg
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-mm-text-secondary num-clean">
+                      Descuento WIP para {tandaTargetKg} kg
                     </h3>
-                    <span className="text-xs font-mono font-bold text-slate-900">
-                      Costo Teórico: {formatCOP(explodedTandaBom.totalCost)}
+                    <span className="text-xs num-clean font-bold text-mm-text">
+                      Valor Teórico: {formatCOP(explodedTandaBom.totalCost)}
                     </span>
                   </div>
 
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 text-[10px] text-slate-400 uppercase">
+                        <tr className="border-b border-mm-border text-[10px] text-mm-text-muted uppercase">
                           <th className="pb-1.5">Insumo</th>
-                          <th className="pb-1.5">Cant. Requerida</th>
-                          <th className="pb-1.5">Unidad</th>
+                          <th className="pb-1.5">Requerido WIP</th>
+                          <th className="pb-1.5">Apto en Bodega</th>
                           <th className="pb-1.5 text-right">Subtotal</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-mm-border/70">
                         {explodedTandaBom.items.map((it) => (
-                          <tr key={it.ingredient_id} className="text-slate-800">
+                          <tr key={it.ingredient_id} className="text-mm-text">
                             <td className="py-2 font-semibold">{it.name}</td>
-                            <td className="py-2 font-mono font-bold">{it.theoretical_quantity}</td>
-                            <td className="py-2 text-slate-500">{it.unit}</td>
-                            <td className="py-2 font-mono text-right font-semibold">{formatCOP(it.subtotal)}</td>
+                            <td className="py-2 num-clean font-bold">
+                              {it.theoretical_quantity} {it.unit}
+                            </td>
+                            <td className="py-2 num-clean">
+                              <span className={`px-2 py-0.5 rounded font-bold text-[11px] ${
+                                it.has_stock ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                              }`}>
+                                {it.available_apt} {it.unit} {!it.has_stock ? '(Insuficiente)' : ''}
+                              </span>
+                            </td>
+                            <td className="py-2 num-clean text-right font-semibold">{formatCOP(it.subtotal)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1064,15 +1382,16 @@ export default function MicroCost({ user }) {
 
                   <div className="pt-2">
                     <button
+                      type="button"
                       onClick={handleEmitProductionOrder}
                       disabled={isEmitting}
-                      className="w-full py-3.5 rounded-xl bg-lime-400 hover:bg-lime-500 text-slate-900 font-black text-sm transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-50"
+                      className="w-full py-3.5 rounded-lg bg-mm-primary hover:bg-mm-primary-hover text-white font-bold text-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer btn-press"
                     >
-                      <AppIcon name="printer-fill" className="text-lg"  />
-                      {isEmitting ? 'Emitiendo e Imprimiendo...' : 'Imprimir Orden de Alistamiento'}
+                      <AppIcon name="printer-fill" className="text-lg" />
+                      {isEmitting ? 'Validando FEFO y Descontando a WIP...' : 'Iniciar Tanda, Descontar WIP e Imprimir Hoja de Ruta'}
                     </button>
-                    <p className="text-[11px] text-slate-500 text-center mt-2">
-                      El software quedará en pausa. El operario recibe la hoja física para pesar y cocinar.
+                    <p className="text-[11px] text-mm-text-muted text-center mt-2">
+                      La materia prima pasará a Inventario en Proceso (WIP) sin contacto con pantallas durante la operación física.
                     </p>
                   </div>
                 </div>
@@ -1081,33 +1400,39 @@ export default function MicroCost({ user }) {
           </div>
 
           <div className="lg:col-span-5 space-y-4">
-            <div className="bg-white/80 rounded-3xl border border-slate-200 p-5 space-y-4">
-              <h2 className="text-sm uppercase tracking-[0.2em] text-slate-500 font-bold flex items-center gap-2">
-                <AppIcon name="journal-text"  /> Órdenes Emitidas ({productionOrders.length})
+            <div className="bg-mm-surface rounded-xl border border-mm-border p-5 space-y-4">
+              <h2 className="text-xs uppercase tracking-[0.16em] text-mm-text-muted font-bold flex items-center gap-2">
+                <AppIcon name="journal-text" /> Órdenes de Producción ({productionOrders.length})
               </h2>
 
-              <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
+              <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
                 {productionOrders.map((order) => (
-                  <div key={order.id} className="p-3.5 rounded-2xl border border-slate-200 bg-white space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-mono font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded">
+                  <div key={order.id} className="p-3.5 rounded-xl border border-mm-border bg-mm-bg/50 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-mono font-bold text-mm-text bg-mm-surface border border-mm-border px-2 py-0.5 rounded">
                         {order.order_code}
                       </span>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${order.status === 'in_progress' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
-                        {order.status === 'in_progress' ? 'En Cocina' : 'Cerrada'}
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${order.status === 'in_progress' ? 'bg-amber-50 border border-amber-200 text-amber-800' : 'bg-emerald-50 border border-emerald-200 text-emerald-800'}`}>
+                        {order.status === 'in_progress' ? 'En Proceso (WIP)' : 'Cerrada'}
                       </span>
                     </div>
-                    <div className="flex justify-between items-center text-xs">
-                      <div>
-                        <p className="font-bold text-slate-900">{order.recipe?.name}</p>
-                        <p className="text-slate-500">Meta: {order.target_quantity} {order.target_unit}</p>
+                    <div className="flex justify-between items-center gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-mm-text truncate">{order.recipe?.name}</p>
+                        <p className="text-mm-text-muted tabular-nums">
+                          Meta: {order.target_quantity} {order.target_unit}
+                          {order.status === 'completed' && order.actual_quantity != null
+                            ? ` · PT: ${order.actual_quantity} kg · Merma Fís: ${order.physical_waste_kg ?? 0} kg`
+                            : ''}
+                        </p>
                       </div>
                       <button
+                        type="button"
                         onClick={() => printProductionOrder(order)}
-                        className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 border border-slate-200"
-                        title="Reimprimir hoja física"
+                        className="p-1.5 rounded-lg text-mm-text-secondary bg-mm-surface hover:bg-slate-50 border border-mm-border shrink-0 cursor-pointer"
+                        title="Reimprimir hoja de ruta WIP"
                       >
-                        <AppIcon name="printer"  />
+                        <AppIcon name="printer" />
                       </button>
                     </div>
                   </div>
@@ -1121,13 +1446,13 @@ export default function MicroCost({ user }) {
       {view === 'cierre' && (
         <div className="space-y-5">
           {!selectedOrderForClose ? (
-            <div className="bg-white/80 rounded-3xl border border-slate-200 p-6 space-y-4">
+            <div className="bg-mm-surface rounded-xl border border-mm-border p-6 space-y-4">
               <div>
-                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <AppIcon name="check2-square" className="text-amber-500"  /> Selecciona una Tanda para Cierre de Turno
+                <h2 className="text-base font-bold text-mm-text flex items-center gap-2">
+                  <AppIcon name="check2-square" className="text-mm-primary" /> Selecciona una Tanda WIP para Cierre de Turno
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Selecciona la orden cuando el operario devuelva la hoja física con las anotaciones reales de pesaje y rendimiento.
+                <p className="text-xs text-mm-text-muted">
+                  La materia prima ya fue descontada a WIP al iniciar la tanda. Registra aquí únicamente el Producto Terminado obtenido y la Merma Física pesada en báscula.
                 </p>
               </div>
 
@@ -1136,177 +1461,211 @@ export default function MicroCost({ user }) {
                   <div
                     key={order.id}
                     onClick={() => handleSelectOrderToClose(order)}
-                    className="p-4 rounded-2xl border-2 border-slate-200 hover:border-lime-400 bg-white cursor-pointer transition-all hover:shadow-md space-y-3"
+                    className="p-4 rounded-xl border border-mm-border hover:border-mm-primary bg-mm-surface cursor-pointer transition-all space-y-3 card-hover"
                   >
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs font-mono font-bold bg-slate-900 text-lime-400 px-2.5 py-0.5 rounded-md">
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="text-xs font-mono font-bold bg-mm-dark-surface text-white px-2.5 py-0.5 rounded-md">
                         {order.order_code}
                       </span>
-                      <span className="text-xs font-bold text-amber-600 flex items-center gap-1">
-                        <AppIcon name="hourglass-split"  /> En Cocina
+                      <span className="text-xs font-bold text-amber-700 flex items-center gap-1 shrink-0">
+                        <AppIcon name="hourglass-split" /> En Proceso WIP
                       </span>
                     </div>
 
-                    <div>
-                      <p className="font-bold text-slate-900 text-base">{order.recipe?.name}</p>
-                      <p className="text-xs text-slate-500">Meta Planificada: {order.target_quantity} {order.target_unit}</p>
-                      <p className="text-xs text-slate-500">Costo Teórico: {formatCOP(order.theoretical_cost)}</p>
+                    <div className="min-w-0">
+                      <p className="font-bold text-mm-text text-base truncate">{order.recipe?.name}</p>
+                      <p className="text-xs text-mm-text-muted tabular-nums">Meta Planificada: {order.target_quantity} {order.target_unit}</p>
+                      <p className="text-xs text-mm-text-muted tabular-nums">Costo WIP Asignado: {formatCOP(order.theoretical_cost)}</p>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-xs">
-                      <span className="text-slate-400">Emisión: {order.created_at?.slice(0, 10)}</span>
-                      <span className="font-bold text-slate-900 flex items-center gap-1">
-                        Transcribir Hoja <AppIcon name="arrow-right"  />
+                    <div className="pt-2 border-t border-mm-border flex justify-between items-center text-xs">
+                      <span className="text-mm-text-muted tabular-nums">Inicio: {(order.started_at || order.created_at)?.slice(0, 10)}</span>
+                      <span className="font-bold text-mm-primary flex items-center gap-1">
+                        Cerrar por Balance <AppIcon name="arrow-right" />
                       </span>
                     </div>
                   </div>
                 ))}
                 {activeOrdersForClose.length === 0 && (
-                  <p className="text-sm text-slate-400 col-span-full text-center py-10">
-                    No hay tandas pendientes de cierre en este momento. Puedes emitir una nueva en «Nueva Tanda».
+                  <p className="text-sm text-mm-text-muted col-span-full text-center py-10">
+                    No hay tandas WIP pendientes de cierre en este momento. Inicia una nueva tanda en «Nueva Tanda».
                   </p>
                 )}
               </div>
             </div>
           ) : (
-            <div className="bg-white/90 rounded-3xl border-2 border-slate-900 p-5 md:p-6 space-y-5 shadow-xl animate-slide-up">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-mono font-black bg-slate-900 text-lime-400 px-3 py-1 rounded-lg">
+            <div className="bg-mm-surface rounded-2xl border border-mm-border p-5 md:p-6 space-y-5 animate-slide-up">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mm-border pb-4">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-mono font-bold bg-mm-dark-surface text-white px-3 py-1 rounded-lg">
                       {selectedOrderForClose.order_code}
                     </span>
-                    <h2 className="text-xl font-bold text-slate-900">
-                      Cierre de Producción: {selectedOrderForClose.recipe?.name}
+                    <h2 className="text-xl font-bold text-mm-text">
+                      Cierre por Balance de Masas: {selectedOrderForClose.recipe?.name}
                     </h2>
                   </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Transcribe exactamente lo que anotó el operario en el papel. El backend ejecutará la transacción de inventario.
+                  <p className="text-xs text-mm-text-muted mt-1">
+                    Las materias primas indicadas abajo ya salieron a WIP. Registra únicamente los pesos reales de salida.
                   </p>
                 </div>
 
-                <button
-                  onClick={() => setSelectedOrderForClose(null)}
-                  className="px-3.5 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                >
-                  <AppIcon name="x-lg" className="mr-1"  /> Cancelar Cierre
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                <h3 className="text-xs uppercase tracking-wider font-bold text-slate-700 flex items-center gap-2">
-                  <AppIcon name="pencil"  /> 1. Insumos Consumidos Reales (Transcripción del Papel)
-                </h3>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500 bg-slate-50">
-                        <th className="py-2.5 px-3">Insumo</th>
-                        <th className="py-2.5 px-3">Plan Teórico</th>
-                        <th className="py-2.5 px-3 bg-amber-50 text-amber-900">Cantidad Real Consumida (Papel)</th>
-                        <th className="py-2.5 px-3">Costo Unitario (COP)</th>
-                        <th className="py-2.5 px-3 text-right">Subtotal Real</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {closeConsumedItems.map((item, idx) => {
-                        const lineSubtotal = (parseFloat(item.actual_quantity) || 0) * (parseFloat(item.unit_cost) || 0);
-                        const isDifferent = parseFloat(item.actual_quantity) !== parseFloat(item.theoretical_quantity);
-
-                        return (
-                          <tr key={item.ingredient_id} className="hover:bg-slate-50/50">
-                            <td className="py-3 px-3 font-semibold text-slate-800">{item.name}</td>
-                            <td className="py-3 px-3 text-slate-500 font-mono">
-                              {item.theoretical_quantity} {item.unit}
-                            </td>
-                            <td className="py-2 px-3 bg-amber-50/60">
-                              <div className="flex items-center gap-2">
-                                <input
-                                  type="number"
-                                  step="0.001"
-                                  min="0"
-                                  value={item.actual_quantity}
-                                  onChange={(e) => updateCloseConsumedQty(idx, e.target.value)}
-                                  className="w-32 px-3 py-1.5 rounded-lg border border-amber-300 font-mono font-bold text-slate-900 bg-white text-sm outline-none focus:ring-2 focus:ring-amber-400"
-                                />
-                                <span className="text-xs font-semibold text-slate-500">{item.unit}</span>
-                                {isDifferent && (
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-200 text-amber-900">
-                                    Ajustado
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-3 px-3 font-mono text-xs text-slate-600">
-                              {formatUnitCOP(item.unit_cost, item.unit)}
-                            </td>
-                            <td className="py-3 px-3 font-mono font-bold text-right text-slate-900">
-                              {formatCOP(lineSubtotal)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOrderForClose(null)}
+                    className="px-3.5 py-1.5 rounded-lg border border-mm-border bg-mm-bg text-xs font-semibold text-mm-text-secondary hover:bg-mm-surface-hover cursor-pointer shrink-0"
+                  >
+                    <AppIcon name="x-lg" className="mr-1" /> Cancelar Cierre
+                  </button>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl bg-cream border border-slate-200">
-                <div>
-                  <label className="text-xs uppercase font-bold text-slate-700 block mb-1">
-                    2. Producto Terminado Obtenido (Rendimiento Real)
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.1"
-                      value={closeActualKg}
-                      onChange={(e) => setCloseActualKg(e.target.value)}
-                      placeholder="Ej: 192"
-                      className="w-48 px-4 py-2.5 rounded-xl border border-slate-300 font-mono font-black text-xl text-slate-900 bg-white outline-none focus:ring-2 focus:ring-lime-400"
-                    />
-                    <span className="text-base font-bold text-slate-700">kg de Producto Terminado</span>
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs uppercase tracking-wider font-bold text-mm-text-secondary flex items-center gap-2">
+                      <AppIcon name="layers-half" className="text-mm-primary" /> Genealogía WIP Descontada (Solo Lectura)
+                    </h3>
+                    <div className="text-xs num-clean font-bold text-mm-text-secondary bg-mm-bg px-3 py-1 rounded-lg border border-mm-border">
+                      Entrada WIP Total: {wipCloseSummary.inputTotalKg} kg · Costo WIP: {formatCOP(wipCloseSummary.totalRealCost)}
+                    </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Cantidad pesada que salió efectivamente de marmitas / hornos.
-                  </p>
+
+                  <div className="overflow-x-auto rounded-xl border border-mm-border">
+                    <table className="w-full text-left text-xs md:text-sm">
+                      <thead>
+                        <tr className="border-b border-mm-border text-[11px] font-bold uppercase text-mm-text-muted bg-mm-bg">
+                          <th className="py-2.5 px-3">Lote Origen (FEFO)</th>
+                          <th className="py-2.5 px-3">Insumo Descontado</th>
+                          <th className="py-2.5 px-3">Cantidad WIP</th>
+                          <th className="py-2.5 px-3">Costo Unitario Lote</th>
+                          <th className="py-2.5 px-3 text-right">Subtotal WIP</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-mm-border/60 num-clean">
+                        {wipCloseSummary.rows.map((r) => (
+                          <tr key={r.key} className="hover:bg-mm-bg/60">
+                            <td className="py-2.5 px-3 font-mono font-bold text-mm-text">{r.batch_code}</td>
+                            <td className="py-2.5 px-3 font-semibold text-mm-text">{r.name}</td>
+                            <td className="py-2.5 px-3 font-medium text-mm-text-secondary">{r.quantity} {r.unit}</td>
+                            <td className="py-2.5 px-3 font-medium text-mm-text-secondary">{formatUnitCOP(r.unit_cost, r.unit)}</td>
+                            <td className="py-2.5 px-3 font-bold text-right text-mm-text">{formatCOP(r.subtotal)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
 
-                <div className="space-y-1 text-right">
-                  <p className="text-xs text-slate-500 uppercase font-semibold">Resumen Económico Real</p>
-                  <p className="text-sm font-semibold text-slate-800">
-                    Costo Total Consumido: <span className="font-mono font-bold">{formatCOP(closeFinancials.totalRealCost)}</span>
-                  </p>
-                  <p className="text-xl font-black text-[#2D3F00] font-mono">
-                    Costo Real: {formatCOP(closeFinancials.realUnitCost)} / kg
-                  </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-mm-bg border border-mm-border">
+                  <div>
+                    <label className="text-xs uppercase font-bold text-mm-text block mb-1.5">
+                      1. Producto Terminado Obtenido (kg) *
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={closeActualKg}
+                        onChange={(e) => setCloseActualKg(e.target.value)}
+                        placeholder="Ej: 92.5"
+                        className="w-full px-4 py-2.5 rounded-lg border border-mm-border num-clean font-bold text-xl text-mm-text bg-mm-surface outline-none focus:ring-2 focus:ring-mm-primary/20 focus:border-mm-primary"
+                      />
+                      <span className="text-sm font-bold text-mm-text-secondary shrink-0">kg PT</span>
+                    </div>
+                    <p className="text-[11px] text-mm-text-muted mt-1">
+                      Se dará de alta como nuevo lote de Producto Terminado para despachos.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="text-xs uppercase font-bold text-rose-800 block mb-1.5">
+                      2. Merma Física Recolectada en Báscula (kg) *
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={closePhysicalWasteKg}
+                        onChange={(e) => setClosePhysicalWasteKg(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full px-4 py-2.5 rounded-lg border border-rose-200 num-clean font-bold text-xl text-rose-900 bg-mm-surface outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                      />
+                      <span className="text-sm font-bold text-rose-700 shrink-0">kg Merma</span>
+                    </div>
+                    <p className="text-[11px] text-mm-text-muted mt-1">
+                      Recortes, huesos o desperdicio tangible pesado en caneca al final del turno.
+                    </p>
+                  </div>
                 </div>
+
+                <div className={`rounded-xl p-4 border ${
+                  massBalancePreview.exceedsMax
+                    ? 'bg-rose-50 border-rose-300 text-rose-900'
+                    : 'bg-mm-dark-surface border-mm-sidebar-mid text-white'
+                }`}>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 num-clean">
+                    <div className="min-w-0">
+                      <p className={`text-[10px] uppercase tracking-wider ${massBalancePreview.exceedsMax ? 'text-rose-700' : 'text-white/60'}`}>
+                        Entrada WIP Total
+                      </p>
+                      <p className="text-lg font-bold num-clean">{massBalancePreview.inputKg} kg</p>
+                    </div>
+                    <div className="min-w-0">
+                      <p className={`text-[10px] uppercase tracking-wider ${massBalancePreview.exceedsMax ? 'text-rose-700' : 'text-white/60'}`}>
+                        Merma Invisible (Cocción)
+                      </p>
+                      <p className={`text-lg font-bold num-clean ${massBalancePreview.exceedsMax ? 'text-rose-700' : 'text-amber-300'}`}>
+                        {massBalancePreview.invisibleWasteKg} kg
+                      </p>
+                    </div>
+                    <div className="min-w-0">
+                      <p className={`text-[10px] uppercase tracking-wider ${massBalancePreview.exceedsMax ? 'text-rose-700' : 'text-white/60'}`}>
+                        Rendimiento Real
+                      </p>
+                      <p className={`text-lg font-bold num-clean ${massBalancePreview.exceedsMax ? 'text-rose-700' : 'text-sky-300'}`}>
+                        {massBalancePreview.yieldPct}%
+                      </p>
+                    </div>
+                    <div className="min-w-0">
+                      <p className={`text-[10px] uppercase tracking-wider ${massBalancePreview.exceedsMax ? 'text-rose-700' : 'text-white/60'}`}>
+                        Costo Unitario PT Real
+                      </p>
+                      <p className={`text-lg font-bold num-clean break-words ${massBalancePreview.exceedsMax ? 'text-rose-700' : 'text-emerald-300'}`}>
+                        {formatCOP(massBalancePreview.realUnitCost)} / kg
+                      </p>
+                    </div>
+                  </div>
+                {massBalancePreview.exceedsMax && (
+                  <p className="text-xs font-bold text-rose-700 mt-3 pt-2 border-t border-rose-200">
+                    La suma Producto Terminado + Merma Física ({round4(massBalancePreview.actualKg + massBalancePreview.physicalWasteKg)} kg) supera el límite del 115% ({massBalancePreview.maxAllowedKg} kg) respecto al WIP ingresado. Verifica las básculas antes de guardar.
+                  </p>
+                )}
               </div>
 
               <div>
-                <label className={labelClass}>Observaciones del Cierre de Producción</label>
+                <label className={labelClass}>Observaciones del Cierre de Turno (Opcional)</label>
                 <input
                   type="text"
                   value={closeNotes}
                   onChange={(e) => setCloseNotes(e.target.value)}
-                  placeholder="Ej: Se derramó 1 kg de arroz en preparación; el rendimiento de carne fue óptimo según el papel."
+                  placeholder="Ej: Cocción completada en tiempo óptimo. Desposte limpio sin incidentes."
                   className={inputClass}
                 />
               </div>
 
-              <div className="pt-3 border-t border-slate-200">
+              <div className="pt-3 border-t border-mm-border">
                 <button
+                  type="button"
                   onClick={handleExecuteCloseProduction}
-                  disabled={isClosing}
-                  className="w-full py-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-lime-400 font-black text-base transition-all shadow-xl flex items-center justify-center gap-2 disabled:opacity-50"
+                  disabled={isClosing || massBalancePreview.exceedsMax}
+                  className="w-full py-3.5 rounded-lg bg-mm-primary hover:bg-mm-primary-hover text-white font-bold text-base transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer btn-press"
                 >
-                  <AppIcon name="shield-check" className="text-xl"  />
-                  {isClosing ? 'Ejecutando Transacción en Base de Datos...' : 'Cerrar Producción y Actualizar Inventario (DB::transaction)'}
+                  <AppIcon name="shield-check" className="text-xl" />
+                  {isClosing ? 'Registrando Balance de Masas...' : 'Confirmar Cierre y Balance de Masas'}
                 </button>
-                <p className="text-center text-[11px] text-slate-400 mt-2">
-                  Descuenta materias primas por FEFO, calcula el costo unitario real e ingresa el producto terminado al inventario.
+                <p className="text-center text-[11px] text-mm-text-muted mt-2">
+                  Da de alta el lote de Producto Terminado al stock de despachos, registra la pérdida económica y calcula la merma invisible.
                 </p>
               </div>
             </div>
@@ -1314,315 +1673,9 @@ export default function MicroCost({ user }) {
         </div>
       )}
 
-      {view === 'mermas' && (
-        <div className="space-y-5">
-          <div className="bg-white/90 rounded-3xl border border-slate-200 p-5 md:p-6 space-y-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <AppIcon name="trash3" className="text-rose-600"  /> Registro Diario de Mermas de Planta
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Desperdicio físico (huesos, recortes, contaminación, caídas). Navega entre casillas en ráfaga con la tecla Tab.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={addWasteRow}
-                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1 transition-all"
-                >
-                  <AppIcon name="plus-lg"  /> Agregar Fila
-                </button>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm border-collapse">
-                <thead>
-                  <tr className="border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                    <th className="py-2.5 px-3 w-10">#</th>
-                    <th className="py-2.5 px-3 w-72">Insumo a Dar de Baja</th>
-                    <th className="py-2.5 px-3 w-32">Cantidad Pesada</th>
-                    <th className="py-2.5 px-3 w-28">Unidad</th>
-                    <th className="py-2.5 px-3">Motivo de Merma</th>
-                    <th className="py-2.5 px-3 text-right w-36">Impacto (COP)</th>
-                    <th className="py-2.5 px-2 w-10"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {wasteRows.map((row, idx) => {
-                    const ing = ingredients.find((i) => i.id === parseInt(row.ingredient_id));
-                    const costPerUnit = parseFloat(ing?.cost_per_unit || 0);
-                    const qty = parseFloat(row.quantity) || 0;
-                    const rowCost = qty * costPerUnit;
-
-                    return (
-                      <tr key={row.id} className="hover:bg-slate-50 transition-colors">
-                        <td className="py-2 px-3 font-mono text-xs text-slate-400 font-bold">{idx + 1}</td>
-                        <td className="py-2 px-3">
-                          <select
-                            value={row.ingredient_id}
-                            onChange={(e) => updateWasteRow(idx, 'ingredient_id', e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900"
-                          >
-                            <option value="">Selecciona insumo...</option>
-                            {ingredients.map((i) => (
-                              <option key={i.id} value={i.id}>
-                                {i.name} ({formatUnitCOP(i.cost_per_unit, i.unit)})
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-2 px-3">
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            value={row.quantity}
-                            onChange={(e) => updateWasteRow(idx, 'quantity', e.target.value)}
-                            placeholder="0.00"
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono font-bold text-xs outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900"
-                          />
-                        </td>
-                        <td className="py-2 px-3">
-                          <input
-                            type="text"
-                            value={row.unit}
-                            onChange={(e) => updateWasteRow(idx, 'unit', e.target.value)}
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium outline-none"
-                          />
-                        </td>
-                        <td className="py-2 px-3">
-                          <input
-                            list={`reasons-${row.id}`}
-                            type="text"
-                            value={row.reason}
-                            onChange={(e) => updateWasteRow(idx, 'reason', e.target.value)}
-                            placeholder="Motivo de merma..."
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900"
-                          />
-                          <datalist id={`reasons-${row.id}`}>
-                            {COMMON_WASTE_REASONS.map((r) => (
-                              <option key={r} value={r} />
-                            ))}
-                          </datalist>
-                        </td>
-                        <td className="py-2 px-3 font-mono font-bold text-right text-xs text-rose-600">
-                          {formatCOP(rowCost)}
-                        </td>
-                        <td className="py-2 px-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => removeWasteRow(idx)}
-                            className="text-slate-400 hover:text-rose-600 transition-colors"
-                            title="Eliminar fila"
-                          >
-                            <AppIcon name="x-lg"  />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot>
-                  <tr className="border-t-2 border-slate-300 font-bold bg-slate-50">
-                    <td colSpan={5} className="py-3 px-3 text-right uppercase text-xs text-slate-600">
-                      Pérdida Económica Total a Dar de Baja:
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono text-base text-rose-700">
-                      {formatCOP(totalWasteLoss)}
-                    </td>
-                    <td></td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-
-            <div className="pt-2 flex items-center justify-between gap-4">
-              <span className="text-xs text-slate-500">
-                Pesa las canecas al final del turno y aplica las bajas de golpe para mantener los balances financieros exactos.
-              </span>
-              <button
-                type="button"
-                onClick={handleApplyFloorWaste}
-                disabled={isSubmittingWaste}
-                className="px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-sm shadow-md transition-all flex items-center gap-2 disabled:opacity-50 shrink-0"
-              >
-                <AppIcon name="lightning-charge-fill"  />
-                {isSubmittingWaste ? 'Aplicando Bajas...' : 'Aplicar Bajas de Merma de Planta'}
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-white/80 rounded-3xl border border-slate-200 p-5 space-y-4">
-            <h3 className="text-sm uppercase tracking-[0.2em] text-slate-500 font-bold flex items-center gap-2">
-              <AppIcon name="clock-history"  /> Auditoría de Mermas de Planta Recientes ({floorWastes.length})
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-400 uppercase font-semibold">
-                    <th className="py-2 px-3">Fecha / Hora</th>
-                    <th className="py-2 px-3">Insumo</th>
-                    <th className="py-2 px-3">Cantidad</th>
-                    <th className="py-2 px-3">Motivo</th>
-                    <th className="py-2 px-3">Registrado Por</th>
-                    <th className="py-2 px-3 text-right">Costo Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {floorWastes.map((fw) => (
-                    <tr key={fw.id} className="text-slate-700">
-                      <td className="py-2 px-3 font-mono">{fw.created_at?.slice(0, 19).replace('T', ' ')}</td>
-                      <td className="py-2 px-3 font-bold text-slate-900">{fw.ingredient?.name || '-'}</td>
-                      <td className="py-2 px-3 font-mono">{fw.quantity} {fw.unit}</td>
-                      <td className="py-2 px-3">{fw.reason}</td>
-                      <td className="py-2 px-3 text-slate-500">{fw.user?.name || 'Supervisor'}</td>
-                      <td className="py-2 px-3 font-mono font-bold text-rose-600 text-right">{formatCOP(fw.total_cost)}</td>
-                    </tr>
-                  ))}
-                  {floorWastes.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="py-6 text-center text-slate-400">
-                        No hay bajas de merma registradas hoy.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {view === 'simulador' && (
-        <div className="max-w-4xl bg-white/80 rounded-3xl border border-slate-200 p-6 space-y-4">
-          <h2 className="text-sm uppercase tracking-[0.2em] text-slate-500 font-bold">Simulador de Escala de Cocina</h2>
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className={labelClass}>Receta Base</label>
-                <select
-                  value={selectedRecipe?.id || ''}
-                  onChange={(e) => {
-                    const r = recipes.find((x) => x.id === parseInt(e.target.value));
-                    setSelectedRecipe(r);
-                    setSimulation(null);
-                  }}
-                  className={inputClass}
-                >
-                  <option value="">Seleccionar receta...</option>
-                  {recipes.map((r) => (
-                    <option key={r.id} value={r.id}>{r.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className={labelClass}>Cantidad Objetivo (kg)</label>
-                <input
-                  type="number"
-                  value={simQuantity}
-                  onChange={(e) => { setSimQuantity(e.target.value); setSimulation(null); }}
-                  placeholder="Ej: 500"
-                  className={inputClass}
-                />
-              </div>
-            </div>
-
-            <button
-              onClick={handleSimulate}
-              disabled={!selectedRecipe || !simQuantity}
-              className="w-full bg-lime-400 hover:bg-lime-500 disabled:opacity-40 text-slate-900 py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2"
-            >
-              <AppIcon name="calculator-fill"  /> SIMULAR ESCALA Y COSTOS
-            </button>
-
-            {simulation && (
-              <div className="bg-slate-900 rounded-2xl p-5 text-white animate-slide-up space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs uppercase tracking-wider text-lime-400 font-bold">
-                    Resultado de Simulación de Producción
-                  </h3>
-                  <span className="text-xs font-mono font-bold text-slate-900 bg-lime-400 px-3 py-1 rounded-lg">
-                    Lote Objetivo: {simulation.target_quantity_kg} kg
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-                  <div className="p-3 bg-white/5 rounded-xl border border-white/10">
-                    <span className="text-white/60 text-xs block mb-1">Costo Total Lote:</span>
-                    <p className="font-black text-lime-400 text-base">{formatCOP(simulation.total_cost)}</p>
-                  </div>
-                  <div className="p-3 bg-white/5 rounded-xl border border-white/10">
-                    <span className="text-white/60 text-xs block mb-1">Costo Unitario / kg:</span>
-                    <p className="font-black text-lime-400 text-base">{formatUnitCOP(simulation.cost_per_kg, 'kg')}</p>
-                  </div>
-                  <div className="p-3 bg-white/5 rounded-xl border border-white/10">
-                    <span className="text-white/60 text-xs block mb-1">Costo de Merma:</span>
-                    <p className="font-black text-terracotta-400 text-base">{formatCOP(simulation.total_waste_cost)}</p>
-                  </div>
-                  <div className="p-3 bg-white/5 rounded-xl border border-white/10">
-                    <span className="text-white/60 text-xs block mb-1">Precio Venta (+30%):</span>
-                    <p className="font-black text-green-400 text-base">{formatCOP(simulation.selling_price)}</p>
-                  </div>
-                </div>
-
-                <div className="bg-white/5 rounded-xl p-3 border border-white/10 space-y-2">
-                  <p className="text-xs uppercase tracking-wider font-bold text-lime-400">
-                    Impacto de Insumos en la Tanda Simulada
-                  </p>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-white/10 text-[10px] text-white/50 uppercase tracking-wider">
-                          <th className="pb-2">Insumo</th>
-                          <th className="pb-2">Requerido a Escala</th>
-                          <th className="pb-2">Costo Unitario (COP)</th>
-                          <th className="pb-2">Impacto Económico Total</th>
-                          <th className="pb-2">% Costo</th>
-                          <th className="pb-2">Stock en Bodega</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/5">
-                        {(simulation.ingredients || []).map((ing) => {
-                          const total = Number(simulation.total_cost) || 1;
-                          const pct = ((Number(ing.scaled_cost) / total) * 100).toFixed(1);
-                          return (
-                            <tr key={ing.ingredient_id} className="text-white/80">
-                              <td className="py-2.5 font-semibold text-white">{ing.name}</td>
-                              <td className="py-2.5 font-mono">{ing.scaled_quantity} {ing.unit}</td>
-                              <td className="py-2.5 font-mono text-white/70">{formatUnitCOP(ing.unit_cost, ing.unit)}</td>
-                              <td className="py-2.5 font-mono font-bold text-lime-400">{formatCOP(ing.scaled_cost)}</td>
-                              <td className="py-2.5 font-mono font-bold text-white">{pct}%</td>
-                              <td className="py-2.5">
-                                {ing.has_stock ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
-                                    <AppIcon name="check-circle-fill" className="text-xs"  /> {ing.available_in_stock} {ing.unit}
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded">
-                                    <AppIcon name="x-circle-fill" className="text-xs"  /> Falta stock ({ing.available_in_stock} {ing.unit})
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {view === 'insumos' && (
-        <div className="bg-white/80 rounded-3xl border border-slate-200 p-5 space-y-4">
-          <h2 className="text-sm uppercase tracking-[0.2em] text-slate-500 font-bold">
+        <div className="bg-mm-surface rounded-xl border border-mm-border p-5 space-y-4">
+          <h2 className="text-xs uppercase tracking-[0.16em] text-mm-text-muted font-bold">
             Disponibilidad de Insumos por Receta (Check FEFO)
           </h2>
           <div className="space-y-3">
@@ -1630,25 +1683,27 @@ export default function MicroCost({ user }) {
               const check = recipe.stock_check;
               const enough = check?.sufficient;
               return (
-                <div key={recipe.id} className="p-4 rounded-2xl border border-slate-200 bg-white/60 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="font-semibold text-slate-900">{recipe.name}</p>
-                      <p className="text-xs text-slate-500">Merma: {recipe.waste_percentage}%</p>
+                <div key={recipe.id} className="p-4 rounded-xl border border-mm-border bg-mm-bg/50 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-mm-text truncate">{recipe.name}</p>
+                      <p className="text-xs text-mm-text-muted tabular-nums">
+                        Rendimiento Base: {recipe.base_yield_kg || 1} kg · Merma: {recipe.waste_percentage}%
+                      </p>
                     </div>
-                    <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${enough ? 'bg-lime-50 border-lime-300 text-[#3F5600]' : 'bg-red-50 border-red-300 text-[#A44B1F]'}`}>
+                    <span className={`text-xs font-bold px-2.5 py-1 rounded-full border shrink-0 ${enough ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-rose-50 border-rose-200 text-rose-700'}`}>
                       {check?.label || (enough ? 'Suficiente' : 'Insuficiente')}
                     </span>
                   </div>
                   {!enough && check?.missing?.length > 0 && (
-                    <ul className="text-[11px] text-red-700 space-y-0.5 pt-1">
+                    <ul className="text-[11px] text-rose-700 space-y-0.5 pt-1 tabular-nums">
                       {check.missing.map((m) => (
-                        <li key={m.ingredient_id}>• {m.name}: falta <b>{m.missing_quantity} {m.unit}</b> (hay {m.available} disponibles)</li>
+                        <li key={m.ingredient_id}>• {m.name}: falta <b>{m.missing_quantity} {m.unit}</b> (hay {m.available} disponibles aptos)</li>
                       ))}
                     </ul>
                   )}
                   {enough && (
-                    <p className="text-[11px] text-[#4F6B00]">Todos los insumos cuentan con existencias suficientes en bodega.</p>
+                    <p className="text-[11px] text-emerald-700 font-medium">Todos los insumos cuentan con existencias aptas suficientes en bodega.</p>
                   )}
                 </div>
               );

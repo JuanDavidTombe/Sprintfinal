@@ -8,18 +8,18 @@ export function ModuleError({
 }) {
   return (
     <div className="flex items-center justify-center min-h-[52vh] px-4">
-      <div className="max-w-md w-full bg-white rounded-3xl border border-red-200 p-8 text-center shadow-sm">
-        <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center text-2xl">
-          <AppIcon name="hdd-network"  aria-hidden="true" />
+      <div className="max-w-md w-full bg-mm-surface rounded-xl border border-rose-200 p-8 text-center">
+        <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center text-2xl">
+          <AppIcon name="hdd-network" aria-hidden="true" />
         </div>
-        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
-        <p className="text-sm text-slate-500 mt-2">{detail}</p>
+        <h2 className="text-lg font-bold text-mm-text">{title}</h2>
+        <p className="text-sm text-mm-text-muted mt-2">{detail}</p>
         <button
           type="button"
           onClick={onReload}
-          className="mt-6 inline-flex items-center gap-2 bg-lime-400 hover:bg-lime-500 text-slate-900 px-5 py-2.5 rounded-xl text-sm font-bold transition-all"
+          className="mt-6 inline-flex items-center gap-2 bg-mm-primary hover:bg-mm-primary-hover text-white px-5 py-2.5 rounded-lg text-sm font-bold transition-colors btn-press"
         >
-          <AppIcon name="arrow-clockwise"  aria-hidden="true" />
+          <AppIcon name="arrow-clockwise" aria-hidden="true" />
           Recargar Módulo
         </button>
       </div>

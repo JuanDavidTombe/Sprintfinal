@@ -16,6 +16,7 @@ import { Screen } from '@/components/Screen';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { colors, radius, spacing } from '@/constants/theme';
 import { adminService, type ApprovalItem } from '@/services/admin.service';
+import { getApiErrorMessage } from '@/utils/errors';
 import { formatMoney } from '@/utils/format';
 
 type FilterType = 'PENDING' | 'APPROVED' | 'REJECTED' | 'all';
@@ -25,18 +26,39 @@ export default function ApprovalsScreen() {
   const [filter, setFilter] = useState<FilterType>('PENDING');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
+
+  const loadApprovals = useCallback(async () => {
+    try {
+      const data = await adminService.getApprovals(filter);
+      setError(null);
+      setApprovals(data.approvals);
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [filter]);
 
   useEffect(() => {
     let active = true;
     adminService
       .getApprovals(filter)
       .then((data) => {
-        if (active) setApprovals(data.approvals);
+        if (!active) return;
+        setError(null);
+        setApprovals(data.approvals);
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        if (active) setError(getApiErrorMessage(err));
+      })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
 
     return () => {
@@ -44,16 +66,19 @@ export default function ApprovalsScreen() {
     };
   }, [filter]);
 
+  const handleSelectFilter = (next: FilterType) => {
+    setError(null);
+    setLoading(true);
+    setFilter(next);
+  };
+
   const onRefresh = useCallback(() => {
     setRefreshing(true);
-    adminService
-      .getApprovals(filter)
-      .then((data) => setApprovals(data.approvals))
-      .catch(() => undefined)
-      .finally(() => setRefreshing(false));
-  }, [filter]);
+    void loadApprovals();
+  }, [loadApprovals]);
 
   const handleAction = (item: ApprovalItem, action: 'approve' | 'reject') => {
+    const itemId = String(item.id);
     const actionLabel = action === 'approve' ? 'Autorizar' : 'Rechazar';
     const isUserReg = item.event_type === 'USER_REGISTRATION';
     const msg = isUserReg
@@ -69,13 +94,15 @@ export default function ApprovalsScreen() {
           text: actionLabel,
           style: action === 'reject' ? 'destructive' : 'default',
           onPress: async () => {
-            setProcessingId(item.id);
+            setProcessingId(itemId);
             try {
-              const updated = await adminService.actionApproval(item.id, action);
-              setApprovals((prev) => prev.map((a) => (a.id === item.id ? updated : a)));
+              const updated = await adminService.actionApproval(itemId, action);
+              setApprovals((prev) =>
+                prev.map((a) => (String(a.id) === itemId ? updated : a)),
+              );
               Alert.alert('Éxito', action === 'approve' ? 'Solicitud autorizada correctamente' : 'Solicitud rechazada');
-            } catch {
-              Alert.alert('Error', 'No se pudo procesar la acción.');
+            } catch (err) {
+              Alert.alert('Error', getApiErrorMessage(err));
             } finally {
               setProcessingId(null);
             }
@@ -94,9 +121,14 @@ export default function ApprovalsScreen() {
         title="Centro de Aprobaciones"
       />
 
-      <View style={styles.filterRow}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filterBar}
+        contentContainerStyle={styles.filterRow}
+      >
         <Pressable
-          onPress={() => setFilter('PENDING')}
+          onPress={() => handleSelectFilter('PENDING')}
           style={[styles.filterChip, filter === 'PENDING' && styles.filterChipActive]}
         >
           <Text style={[styles.filterText, filter === 'PENDING' && styles.filterTextActive]}>
@@ -105,7 +137,7 @@ export default function ApprovalsScreen() {
         </Pressable>
 
         <Pressable
-          onPress={() => setFilter('all')}
+          onPress={() => handleSelectFilter('all')}
           style={[styles.filterChip, filter === 'all' && styles.filterChipActive]}
         >
           <Text style={[styles.filterText, filter === 'all' && styles.filterTextActive]}>
@@ -114,7 +146,7 @@ export default function ApprovalsScreen() {
         </Pressable>
 
         <Pressable
-          onPress={() => setFilter('APPROVED')}
+          onPress={() => handleSelectFilter('APPROVED')}
           style={[styles.filterChip, filter === 'APPROVED' && styles.filterChipActive]}
         >
           <Text style={[styles.filterText, filter === 'APPROVED' && styles.filterTextActive]}>
@@ -123,14 +155,14 @@ export default function ApprovalsScreen() {
         </Pressable>
 
         <Pressable
-          onPress={() => setFilter('REJECTED')}
+          onPress={() => handleSelectFilter('REJECTED')}
           style={[styles.filterChip, filter === 'REJECTED' && styles.filterChipActive]}
         >
           <Text style={[styles.filterText, filter === 'REJECTED' && styles.filterTextActive]}>
             Rechazadas
           </Text>
         </Pressable>
-      </View>
+      </ScrollView>
 
       <ScrollView
         contentContainerStyle={styles.scroll}
@@ -149,6 +181,21 @@ export default function ApprovalsScreen() {
             <ActivityIndicator color={colors.primary} size="large" />
             <Text style={styles.loadingText}>Cargando bandeja de aprobaciones…</Text>
           </View>
+        ) : error ? (
+          <Card style={styles.emptyCard}>
+            <Ionicons color={colors.danger} name="cloud-offline-outline" size={44} />
+            <Text style={styles.emptyTitle}>Sin conexión con el servidor</Text>
+            <Text style={styles.emptySubtitle}>{error}</Text>
+            <Pressable
+              onPress={() => {
+                setLoading(true);
+                void loadApprovals();
+              }}
+              style={[styles.filterChip, styles.filterChipActive, { marginTop: 6 }]}
+            >
+              <Text style={styles.filterTextActive}>Reintentar</Text>
+            </Pressable>
+          </Card>
         ) : approvals.length === 0 ? (
           <Card style={styles.emptyCard}>
             <Ionicons color={colors.textMuted} name="checkmark-done-circle-outline" size={44} />
@@ -166,12 +213,12 @@ export default function ApprovalsScreen() {
             const isUserReg = item.event_type === 'USER_REGISTRATION';
 
             const badgeColor = isUserReg
-              ? '#A3E635'
+              ? colors.primary
               : item.event_type === 'CREDIT_LIMIT_EXCEEDED'
-                ? '#38BDF8'
+                ? colors.info
                 : item.event_type === 'HIGH_VALUE_WASTE'
-                  ? '#F59E0B'
-                  : '#EF4444';
+                  ? colors.warning
+                  : colors.danger;
 
             const badgeIcon = isUserReg
               ? 'person-add'
@@ -218,8 +265,8 @@ export default function ApprovalsScreen() {
                       <Text
                         style={[
                           styles.statusBadgeText,
-                          isApproved && { color: '#10B981' },
-                          isRejected && { color: '#EF4444' },
+                          isApproved && { color: colors.success },
+                          isRejected && { color: colors.dangerDark },
                         ]}
                       >
                         {item.status_label}
@@ -236,14 +283,14 @@ export default function ApprovalsScreen() {
                     <Text style={styles.amountLabel}>
                       {isUserReg ? 'ROL SOLICITADO' : 'MONTO IMPLICADO (COP)'}
                     </Text>
-                    <Text style={[styles.amountText, isUserReg && { fontSize: 16, color: '#A3E635' }]}>
+                    <Text style={[styles.amountText, isUserReg && { fontSize: 16, color: colors.primary }]}>
                       {isUserReg ? item.requester_role : formatMoney(item.amount)}
                     </Text>
                   </View>
                   <View style={styles.requesterInfo}>
                     <Text style={styles.requesterLabel}>SOLICITANTE</Text>
                     <Text style={styles.requesterName}>
-                      {item.requester_name.replace(/Palehor/gi, 'Palechor')}
+                      {item.requester_name}
                     </Text>
                     <Text style={styles.requesterRole}>
                       {isUserReg ? (item.target_client ?? 'Nuevo Ingreso') : item.requester_role}
@@ -320,14 +367,18 @@ export default function ApprovalsScreen() {
 }
 
 const styles = StyleSheet.create({
-  filterRow: {
-    flexDirection: 'row',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 4,
-    gap: spacing.xs + 2,
+  filterBar: {
+    flexGrow: 0,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 4,
+    gap: spacing.xs + 2,
   },
   filterChip: {
     paddingHorizontal: spacing.sm + 3,
@@ -372,7 +423,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.lg + 4,
   },
   emptyTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 17,
     fontWeight: '800',
   },
@@ -387,68 +438,77 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     padding: spacing.sm + 6,
     gap: spacing.sm + 2,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: colors.border,
   },
   cardUserReg: {
-    borderColor: 'rgba(163, 230, 53, 0.55)',
+    borderColor: colors.primaryBorder,
   },
   cardApproved: {
-    borderColor: 'rgba(16, 185, 129, 0.35)',
-    backgroundColor: '#0F1E19',
+    borderColor: colors.successBorder,
+    backgroundColor: colors.successSoft,
   },
   cardRejected: {
-    borderColor: 'rgba(239, 68, 68, 0.3)',
-    opacity: 0.88,
+    borderColor: colors.dangerBorder,
+    backgroundColor: colors.dangerSoft,
+    opacity: 0.92,
   },
   cardHeader: {
     gap: 3,
   },
   badgeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
     marginBottom: 2,
   },
   typeBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.pill,
   },
   typeBadgeText: {
-    color: '#FFFFFF',
+    color: colors.primary,
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.4,
   },
   statusBadge: {
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.warningBorder,
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.pill,
   },
   statusBadgeApproved: {
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successBorder,
   },
   statusBadgeRejected: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerBorder,
   },
   statusBadgeText: {
-    color: '#F59E0B',
+    color: '#B45309',
     fontSize: 10,
     fontWeight: '800',
   },
   itemTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 16,
     fontWeight: '800',
   },
   itemDescription: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 12,
     lineHeight: 17,
   },
@@ -456,7 +516,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(0, 0, 0, 0.32)',
+    gap: spacing.sm,
+    backgroundColor: colors.background,
     borderRadius: radius.md,
     padding: spacing.sm + 4,
     borderWidth: 1,
@@ -473,9 +534,10 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   amountText: {
-    color: '#10B981',
+    color: colors.executiveDeep,
     fontSize: 19,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   requesterInfo: {
     alignItems: 'flex-end',
@@ -488,7 +550,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   requesterName: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -500,12 +562,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: spacing.xs + 2,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.sm,
     padding: spacing.sm,
   },
   detailsText: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 11,
     flex: 1,
     lineHeight: 15,
@@ -523,13 +587,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#10B981',
+    backgroundColor: colors.success,
+    borderTopWidth: 1,
+    borderTopColor: '#6EE7B7',
+    borderBottomWidth: 3,
+    borderBottomColor: '#047857',
     paddingVertical: spacing.sm + 4,
     borderRadius: radius.md,
   },
   btnApprovePressed: {
-    backgroundColor: '#059669',
-    transform: [{ scale: 0.98 }],
+    backgroundColor: '#047857',
+    transform: [{ translateY: 1 }, { scale: 0.99 }],
   },
   btnApproveText: {
     color: '#FFFFFF',
@@ -542,13 +610,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#DC2626',
+    backgroundColor: colors.danger,
+    borderTopWidth: 1,
+    borderTopColor: '#FCA5A5',
+    borderBottomWidth: 3,
+    borderBottomColor: '#991B1B',
     paddingVertical: spacing.sm + 4,
     borderRadius: radius.md,
   },
   btnRejectPressed: {
-    backgroundColor: '#B91C1C',
-    transform: [{ scale: 0.98 }],
+    backgroundColor: colors.dangerDark,
+    transform: [{ translateY: 1 }, { scale: 0.99 }],
   },
   btnRejectText: {
     color: '#FFFFFF',

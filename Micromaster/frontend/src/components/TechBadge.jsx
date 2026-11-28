@@ -1,23 +1,24 @@
 import React from 'react';
 
-export default function TechBadge({ label, color = 'lime', size = 'md' }) {
+export default function TechBadge({ label, color = 'plum', size = 'md' }) {
   const colorMap = {
-    lime: 'bg-lime-400/30 text-[#3F5600] border-lime-400/30',
-    terracotta: 'bg-terracotta-400/20 text-terracotta-400 border-terracotta-400/30',
-    slate: 'bg-slate-900/10 text-slate-900 border-slate-900/20',
-    red: 'bg-red-500/20 text-red-500 border-red-500/30',
-    green: 'bg-green-500/20 text-green-600 border-green-500/30',
-    cream: 'bg-cream text-slate-900 border-white/30',
+    plum: 'bg-mm-primary-soft text-mm-primary border-mm-primary-border',
+    lime: 'bg-mm-primary-soft text-mm-primary border-mm-primary-border',
+    terracotta: 'bg-amber-50 text-amber-800 border-amber-200',
+    slate: 'bg-mm-dark-surface/10 text-mm-dark-surface border-mm-dark-surface/20',
+    red: 'bg-rose-50 text-rose-700 border-rose-200',
+    green: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    cream: 'bg-mm-bg text-mm-text-secondary border-mm-border',
   };
 
   const sizeMap = {
     sm: 'text-[10px] px-2 py-0.5',
-    md: 'text-xs px-3 py-1',
-    lg: 'text-sm px-4 py-1.5',
+    md: 'text-xs px-2.5 py-0.5',
+    lg: 'text-sm px-3.5 py-1',
   };
 
   return (
-    <span className={`inline-flex items-center rounded-full border font-semibold ${colorMap[color]} ${sizeMap[size]}`}>
+    <span className={`inline-flex items-center rounded-md border font-bold tracking-wide whitespace-nowrap ${colorMap[color] || colorMap.plum} ${sizeMap[size] || sizeMap.md}`}>
       {label}
     </span>
   );

@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -17,11 +18,13 @@ import {
 } from 'react-native';
 
 import { Card } from '@/components/Card';
+import { ExecutiveGradient } from '@/components/ExecutiveGradient';
 import { Screen } from '@/components/Screen';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { SignaturePadModal } from '@/components/SignaturePadModal';
 import { StatusPill } from '@/components/StatusPill';
-import { colors, radius, spacing } from '@/constants/theme';
+import { colors, executiveShadow, radius, softShadow, spacing } from '@/constants/theme';
+import { deliveryService } from '@/services/delivery.service';
 import { offlineService } from '@/services/offline.service';
 import type { DeliveryOrder, DeliveryOrderItem } from '@/types/models';
 import { formatMoney, statusTone, toNumber } from '@/utils/format';
@@ -45,7 +48,7 @@ const PAYMENT_OPTIONS: PaymentOption[] = [
     badge: 'Calculadora',
     description: 'Billetes, cambio en vivo y arqueo de bolsillo',
     icon: 'cash',
-    color: '#10B981',
+    color: colors.success,
   },
   {
     key: 'transfer',
@@ -53,7 +56,7 @@ const PAYMENT_OPTIONS: PaymentOption[] = [
     badge: 'Foto Offline',
     description: 'Foto a pantalla de comprobante (Cero digitación)',
     icon: 'phone-portrait',
-    color: '#38BDF8',
+    color: colors.primary,
   },
   {
     key: 'credit',
@@ -61,7 +64,7 @@ const PAYMENT_OPTIONS: PaymentOption[] = [
     badge: 'Firma Digital',
     description: 'Firma táctil de deuda y entrega conforme',
     icon: 'card',
-    color: '#A855F7',
+    color: '#7C3AED',
   },
 ];
 
@@ -112,7 +115,17 @@ export default function OrderDetailScreen() {
   const loadOrder = useCallback(async () => {
     if (!id) return;
     try {
-      const found = await offlineService.getOrderById(id);
+      let found = await offlineService.getOrderById(id);
+      if (!found || !found.items || found.items.length === 0) {
+        try {
+          const remote = await deliveryService.getOrder(id);
+          if (remote) {
+            found = offlineService.normalizeOrder(remote);
+          }
+        } catch {
+        }
+      }
+
       if (found) {
         setOrder(found);
         const orderItems = found.items ?? [];
@@ -122,9 +135,11 @@ export default function OrderDetailScreen() {
           setCurrentStep('payment');
         }
 
-        if (found.payment_method === 'qr') {
+        if (found.payment_method === 'transfer' || found.payment_method === 'qr') {
           setPaymentMethod('transfer');
-        } else if (found.payment_method === 'cash') {
+        } else if (found.payment_method === 'credit') {
+          setPaymentMethod('credit');
+        } else {
           setPaymentMethod('cash');
         }
 
@@ -132,7 +147,11 @@ export default function OrderDetailScreen() {
         setReceivedString(String(initialTotal));
         if (found.pod_photo_uri) setPhotoUri(found.pod_photo_uri);
         if (found.transfer_receipt_uri) setTransferReceiptUri(found.transfer_receipt_uri);
-        if (found.signature_captured) setSignatureData('firmado');
+        if (found.signature_base64) {
+          setSignatureData(found.signature_base64);
+        } else if (found.signature_captured || found.signature_url) {
+          setSignatureData(found.signature_url || 'captured');
+        }
       }
     } finally {
       setLoading(false);
@@ -260,25 +279,35 @@ export default function OrderDetailScreen() {
   };
 
   const openNavigationApp = () => {
-    const lat = order?.latitude ?? 6.2088;
-    const lng = order?.longitude ?? -75.5658;
-    const query = encodeURIComponent(order?.destination ?? order?.client_name ?? '');
+    const lat = order?.latitude;
+    const lng = order?.longitude;
+    const rawAddress = order?.destination ?? order?.client_name ?? 'Centro';
+    const popayanQuery = encodeURIComponent(`${rawAddress}, Popayán, Cauca, Colombia`);
 
-    const wazeUrl = `waze://?ll=${lat},${lng}&navigate=yes`;
-    const mapsUrl =
-      Platform.OS === 'ios'
-        ? `maps://?daddr=${lat},${lng}`
-        : `geo:${lat},${lng}?q=${lat},${lng}(${query})`;
+    if (lat != null && lng != null) {
+      const wazeUrl = `waze://?ll=${lat},${lng}&navigate=yes`;
+      const mapsUrl =
+        Platform.OS === 'ios'
+          ? `maps://?daddr=${lat},${lng}`
+          : `geo:${lat},${lng}?q=${lat},${lng}(${popayanQuery})`;
 
-    Linking.canOpenURL(wazeUrl)
-      .then((supported) => {
-        if (supported) return Linking.openURL(wazeUrl);
-        return Linking.openURL(mapsUrl);
-      })
+      Linking.canOpenURL(wazeUrl)
+        .then((supported) => (supported ? Linking.openURL(wazeUrl) : Linking.openURL(mapsUrl)))
+        .catch(() => {
+          Linking.openURL(
+            `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
+          ).catch(() => undefined);
+        });
+      return;
+    }
+
+    const wazeTextUrl = `waze://?q=${popayanQuery}&navigate=yes`;
+    const webMapsUrl = `https://www.google.com/maps/search/?api=1&query=${popayanQuery}`;
+
+    Linking.canOpenURL(wazeTextUrl)
+      .then((supported) => (supported ? Linking.openURL(wazeTextUrl) : Linking.openURL(webMapsUrl)))
       .catch(() => {
-        Linking.openURL(
-          `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
-        ).catch(() => undefined);
+        Linking.openURL(webMapsUrl).catch(() => undefined);
       });
   };
 
@@ -365,6 +394,23 @@ export default function OrderDetailScreen() {
 
     setProcessing(true);
     const hasAnyReturns = items.some((it) => (it.rejected_quantity ?? 0) > 0);
+    const returnsPayload = items
+      .filter((it) => (it.rejected_quantity ?? 0) > 0 && Number(it.order_item_id ?? it.id) > 0)
+      .map((it) => ({
+        order_item_id: Number(it.order_item_id ?? it.id),
+        quantity_returned: Number(it.rejected_quantity),
+        reason: it.rejection_reason || 'Devolución parcial registrada en sitio',
+        disposition: 'quarantine' as const,
+      }));
+
+    const validSignatureBase64 =
+      signatureData && signatureData.startsWith('data:image/') ? signatureData : undefined;
+    const computedReceivedAmount =
+      paymentMethod === 'cash'
+        ? receivedAmount
+        : paymentMethod === 'credit'
+          ? 0
+          : recalculatedTotal;
 
     try {
       if (paymentMethod === 'cash') {
@@ -378,8 +424,8 @@ export default function OrderDetailScreen() {
       await offlineService.updateLocalOrder(order.id, {
         status: 'delivered',
         status_label: hasAnyReturns ? 'Entrega Parcial' : 'Entregado',
-        payment_method: paymentMethod === 'transfer' ? 'qr' : 'cash',
-        payment_status: 'completed',
+        payment_method: paymentMethod,
+        payment_status: paymentMethod === 'credit' ? 'pending' : 'confirmed',
         payment_status_label:
           paymentMethod === 'cash'
             ? 'Cobrado en Efectivo'
@@ -389,11 +435,12 @@ export default function OrderDetailScreen() {
         amount: recalculatedTotal,
         original_amount: originalTotal,
         adjusted_amount: recalculatedTotal,
-        received_amount: paymentMethod === 'cash' ? receivedAmount : recalculatedTotal,
+        received_amount: computedReceivedAmount,
         change_due: paymentMethod === 'cash' && changeDue > 0 ? changeDue : 0,
         pod_photo_uri: photoUri,
         transfer_receipt_uri: transferReceiptUri,
-        signature_captured: !!signatureData,
+        signature_base64: validSignatureBase64 ?? null,
+        signature_captured: Boolean(signatureData),
         items,
       });
 
@@ -405,12 +452,13 @@ export default function OrderDetailScreen() {
           originalAmount: originalTotal,
           recalculatedAmount: recalculatedTotal,
           hasReturns: hasAnyReturns,
-          receivedAmount: paymentMethod === 'cash' ? receivedAmount : recalculatedTotal,
+          returns: returnsPayload,
+          receivedAmount: computedReceivedAmount,
           changeDue: paymentMethod === 'cash' && changeDue > 0 ? changeDue : 0,
           photoUri,
           transferReceiptUri,
-          hasSignature: !!signatureData,
-          items,
+          signatureBase64: validSignatureBase64,
+          hasSignature: Boolean(signatureData),
           deliveredAt: new Date().toISOString(),
         },
         order.id,
@@ -422,7 +470,7 @@ export default function OrderDetailScreen() {
               changeDue > 0 ? `\nCambio entregado: ${formatMoney(changeDue)}` : ''
             }`
           : paymentMethod === 'transfer'
-            ? `Transferencia registrada por ${formatMoney(recalculatedTotal)}.\nComprobante guardado offline para conciliación en la web.`
+            ? `Transferencia registrada por ${formatMoney(recalculatedTotal)}.\nComprobante guardado para conciliación en la web.`
             : `Despacho a crédito registrado por ${formatMoney(recalculatedTotal)} con firma digital aceptada.`;
 
       Alert.alert(
@@ -440,6 +488,20 @@ export default function OrderDetailScreen() {
     setRejectionVisible(false);
     setProcessing(true);
 
+    let lat: number | null = null;
+    let lng: number | null = null;
+    try {
+      const perm = await Location.getForegroundPermissionsAsync();
+      if (perm.status === 'granted') {
+        const loc = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        lat = loc.coords.latitude;
+        lng = loc.coords.longitude;
+      }
+    } catch {
+    }
+
     try {
       await offlineService.updateLocalOrder(order.id, {
         status: 'cancelled',
@@ -452,14 +514,17 @@ export default function OrderDetailScreen() {
         {
           orderId: order.id,
           reason: rejectionReason,
+          disposition: 'quarantine',
           photoUri,
+          latitude: lat,
+          longitude: lng,
         },
         order.id,
       );
 
       Alert.alert(
         'Pedido Rechazado Totalmente',
-        `El pedido #${order.id} fue marcado como no entregado por: ${rejectionReason}. Mercancía retornará al camión.`,
+        `El pedido #${order.id} fue marcado como no entregado por: ${rejectionReason}. Mercancía retornará en cuarentena.`,
         [{ text: 'Volver a Ruta', onPress: () => router.back() }],
       );
     } finally {
@@ -511,7 +576,7 @@ export default function OrderDetailScreen() {
           style={[styles.stepTab, currentStep === 'unload' && styles.stepTabActive]}
         >
           <View style={[styles.stepBadge, currentStep === 'unload' && styles.stepBadgeActive]}>
-            <Text style={styles.stepBadgeText}>1</Text>
+            <Text style={[styles.stepBadgeText, currentStep === 'unload' && styles.stepBadgeTextActive]}>1</Text>
           </View>
           <Text style={[styles.stepLabel, currentStep === 'unload' && styles.stepLabelActive]}>
             Descargue Físico
@@ -527,7 +592,7 @@ export default function OrderDetailScreen() {
           style={[styles.stepTab, currentStep === 'payment' && styles.stepTabActive]}
         >
           <View style={[styles.stepBadge, currentStep === 'payment' && styles.stepBadgeActive]}>
-            <Text style={styles.stepBadgeText}>2</Text>
+            <Text style={[styles.stepBadgeText, currentStep === 'payment' && styles.stepBadgeTextActive]}>2</Text>
           </View>
           <Text style={[styles.stepLabel, currentStep === 'payment' && styles.stepLabelActive]}>
             Cobro & Cierre
@@ -592,7 +657,7 @@ export default function OrderDetailScreen() {
                 </Text>
               </View>
               <Pressable onPress={handleConfirmAll} style={styles.checkAllButton}>
-                <Ionicons color="#10B981" name="checkmark-done" size={16} />
+                <Ionicons color={colors.success} name="checkmark-done" size={16} />
                 <Text style={styles.checkAllText}>Todo Conforme</Text>
               </Pressable>
             </View>
@@ -632,7 +697,7 @@ export default function OrderDetailScreen() {
 
                     {hasReturn ? (
                       <View style={styles.noveltyAlertBanner}>
-                        <Ionicons color="#F59E0B" name="alert-circle" size={16} />
+                        <Ionicons color={colors.warning} name="alert-circle" size={16} />
                         <View style={{ flex: 1 }}>
                           <Text style={styles.noveltyAlertTitle}>
                             Devolución parcial: {item.rejected_quantity} {item.unit} rechazada(s)
@@ -647,7 +712,7 @@ export default function OrderDetailScreen() {
                       </View>
                     ) : item.confirmed ? (
                       <View style={styles.confirmedBanner}>
-                        <Ionicons color="#10B981" name="checkmark-circle" size={16} />
+                        <Ionicons color={colors.success} name="checkmark-circle" size={16} />
                         <Text style={styles.confirmedBannerText}>
                           {item.quantity} {item.unit} verificadas y descargadas conformes
                         </Text>
@@ -663,7 +728,7 @@ export default function OrderDetailScreen() {
                         ]}
                       >
                         <Ionicons
-                          color={item.confirmed && !hasReturn ? '#FFFFFF' : '#10B981'}
+                          color={item.confirmed && !hasReturn ? '#FFFFFF' : colors.success}
                           name="checkmark"
                           size={18}
                         />
@@ -685,7 +750,7 @@ export default function OrderDetailScreen() {
                         ]}
                       >
                         <Ionicons
-                          color={hasReturn ? '#FFFFFF' : '#F59E0B'}
+                          color={hasReturn ? '#FFFFFF' : '#B45309'}
                           name="alert-circle-outline"
                           size={18}
                         />
@@ -736,8 +801,12 @@ export default function OrderDetailScreen() {
 
             <Pressable
               onPress={() => setCurrentStep('payment')}
-              style={styles.proceedToPaymentBtn}
+              style={({ pressed }) => [
+                styles.proceedToPaymentBtn,
+                pressed && { opacity: 0.92, transform: [{ translateY: 2 }] },
+              ]}
             >
+              <ExecutiveGradient variant="bright" />
               <Text style={styles.proceedToPaymentBtnText}>
                 {allItemsChecked ? 'Continuar al Cobro' : 'Confirmar Descargue y Cobrar'} ({formatMoney(recalculatedTotal)}) ➔
               </Text>
@@ -836,7 +905,7 @@ export default function OrderDetailScreen() {
                           </Text>
                         </View>
                         {isSelected ? (
-                          <Ionicons color="#10B981" name="checkmark-circle" size={20} />
+                          <Ionicons color={colors.success} name="checkmark-circle" size={20} />
                         ) : null}
                       </Pressable>
                     );
@@ -860,11 +929,16 @@ export default function OrderDetailScreen() {
                     ]}
                   >
                     <Ionicons
-                      color={changeDue >= 0 ? '#10B981' : '#F59E0B'}
+                      color={changeDue >= 0 ? colors.success : '#B45309'}
                       name={changeDue >= 0 ? 'checkmark-circle' : 'alert-circle'}
                       size={18}
                     />
-                    <Text style={styles.changeBadgeText}>
+                    <Text
+                      style={[
+                        styles.changeBadgeText,
+                        { color: changeDue >= 0 ? '#047857' : '#B45309' },
+                      ]}
+                    >
                       {changeDue >= 0
                         ? `Cambio a devolver: ${formatMoney(changeDue)}`
                         : `Faltan: ${formatMoney(Math.abs(changeDue))}`}
@@ -909,12 +983,12 @@ export default function OrderDetailScreen() {
                           ]}
                         >
                           {k === 'DEL' ? (
-                            <Ionicons color="#FFFFFF" name="backspace-outline" size={24} />
+                            <Ionicons color={colors.executiveDeep} name="backspace-outline" size={24} />
                           ) : (
                             <Text
                               style={[
                                 styles.keypadKeyText,
-                                k === 'C' && { color: '#EF4444' },
+                                k === 'C' && { color: colors.dangerDark },
                               ]}
                             >
                               {k}
@@ -932,7 +1006,7 @@ export default function OrderDetailScreen() {
               <View style={styles.transferSectionCard}>
                 <View style={styles.transferCardHeader}>
                   <View style={styles.transferIconBox}>
-                    <Ionicons color="#38BDF8" name="phone-portrait" size={26} />
+                    <Ionicons color={colors.primary} name="phone-portrait" size={26} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.transferCardTitle}>Comprobante de Transferencia</Text>
@@ -950,7 +1024,7 @@ export default function OrderDetailScreen() {
                     />
                     <View style={styles.transferAttachedDetails}>
                       <View style={styles.transferSuccessTag}>
-                        <Ionicons color="#10B981" name="checkmark-circle" size={16} />
+                        <Ionicons color={colors.success} name="checkmark-circle" size={16} />
                         <Text style={styles.transferSuccessTagText}>Comprobante Guardado</Text>
                       </View>
                       <Text style={styles.transferHintText}>
@@ -960,7 +1034,7 @@ export default function OrderDetailScreen() {
                         onPress={takeTransferReceiptPhoto}
                         style={styles.retakePhotoButton}
                       >
-                        <Ionicons color="#38BDF8" name="camera" size={14} />
+                        <Ionicons color={colors.primary} name="camera" size={14} />
                         <Text style={styles.retakePhotoButtonText}>Tomar otra foto</Text>
                       </Pressable>
                     </View>
@@ -975,6 +1049,7 @@ export default function OrderDetailScreen() {
                         pressed && styles.btnSoberTransferPressed,
                       ]}
                     >
+                      <ExecutiveGradient variant="bright" />
                       {takingPhoto ? (
                         <ActivityIndicator color="#FFFFFF" size="small" />
                       ) : (
@@ -998,7 +1073,7 @@ export default function OrderDetailScreen() {
               <View style={styles.creditSectionCard}>
                 <View style={styles.creditCardHeader}>
                   <View style={styles.creditIconBox}>
-                    <Ionicons color="#A855F7" name="document-text" size={26} />
+                    <Ionicons color="#7C3AED" name="document-text" size={26} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.creditCardTitle}>Aceptación de Deuda a Crédito</Text>
@@ -1011,11 +1086,11 @@ export default function OrderDetailScreen() {
                 {signatureData ? (
                   <View style={styles.creditAttachedBox}>
                     <View style={styles.creditSignatureIconBox}>
-                      <Ionicons color="#10B981" name="checkmark-circle" size={32} />
+                      <Ionicons color={colors.success} name="checkmark-circle" size={32} />
                     </View>
                     <View style={styles.creditAttachedDetails}>
                       <View style={styles.creditSuccessTag}>
-                        <Ionicons color="#10B981" name="shield-checkmark" size={16} />
+                        <Ionicons color={colors.success} name="shield-checkmark" size={16} />
                         <Text style={styles.creditSuccessTagText}>Firma Digital Aceptada</Text>
                       </View>
                       <Text style={styles.creditHintText}>
@@ -1025,7 +1100,7 @@ export default function OrderDetailScreen() {
                         onPress={() => setSignatureModalVisible(true)}
                         style={styles.retakeSignatureButton}
                       >
-                        <Ionicons color="#A855F7" name="pencil" size={14} />
+                        <Ionicons color="#7C3AED" name="pencil" size={14} />
                         <Text style={styles.retakeSignatureButtonText}>Rehacer firma del cliente</Text>
                       </Pressable>
                     </View>
@@ -1070,7 +1145,7 @@ export default function OrderDetailScreen() {
                       <Image source={{ uri: photoUri }} style={styles.podPhotoThumb} />
                       <View style={{ flex: 1 }}>
                         <View style={styles.podAttachedBadge}>
-                          <Ionicons color="#10B981" name="checkmark-circle" size={14} />
+                          <Ionicons color={colors.success} name="checkmark-circle" size={14} />
                           <Text style={styles.podAttachedBadgeText}>Foto Mercancía Lista</Text>
                         </View>
                         <Text style={styles.podRetakeText}>Toca para cambiar</Text>
@@ -1078,7 +1153,7 @@ export default function OrderDetailScreen() {
                     </View>
                   ) : (
                     <View style={styles.podInner}>
-                      <Ionicons color="#38BDF8" name="camera" size={24} />
+                      <Ionicons color={colors.primary} name="camera" size={24} />
                       <Text style={styles.podButtonTitle}>Foto Mercancía / Fachada</Text>
                       <Text style={styles.podButtonSub}>Cajas dejadas / negocio</Text>
                     </View>
@@ -1096,11 +1171,11 @@ export default function OrderDetailScreen() {
                     {signatureData ? (
                       <View style={styles.podAttachedBox}>
                         <View style={styles.signatureThumbPlaceholder}>
-                          <Ionicons color="#10B981" name="pencil" size={22} />
+                          <Ionicons color={colors.success} name="pencil" size={22} />
                         </View>
                         <View style={{ flex: 1 }}>
                           <View style={styles.podAttachedBadge}>
-                            <Ionicons color="#10B981" name="checkmark-circle" size={14} />
+                            <Ionicons color={colors.success} name="checkmark-circle" size={14} />
                             <Text style={styles.podAttachedBadgeText}>Firma Registrada</Text>
                           </View>
                           <Text style={styles.podRetakeText}>Toca para rehacer</Text>
@@ -1108,7 +1183,7 @@ export default function OrderDetailScreen() {
                       </View>
                     ) : (
                       <View style={styles.podInner}>
-                        <Ionicons color="#A855F7" name="pencil" size={24} />
+                        <Ionicons color="#7C3AED" name="pencil" size={24} />
                         <Text style={styles.podButtonTitle}>Firma Digital</Text>
                         <Text style={styles.podButtonSub}>Firmar con el dedo</Text>
                       </View>
@@ -1138,7 +1213,7 @@ export default function OrderDetailScreen() {
                   ) : (
                     <>
                       <Ionicons
-                        color="#04150F"
+                        color="#FFFFFF"
                         name={
                           paymentMethod === 'cash'
                             ? 'checkmark-done-circle'
@@ -1193,7 +1268,7 @@ export default function OrderDetailScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHead}>
-              <Ionicons color="#F59E0B" name="alert-circle" size={26} />
+              <Ionicons color={colors.warning} name="alert-circle" size={26} />
               <Text style={styles.modalTitle}>Devolución Parcial en Sitio</Text>
             </View>
 
@@ -1212,7 +1287,7 @@ export default function OrderDetailScreen() {
                 onPress={() => setRejectedQuantity((prev) => Math.max(1, prev - 1))}
                 style={styles.stepperBtn}
               >
-                <Ionicons color="#FFFFFF" name="remove" size={24} />
+                <Ionicons color={colors.executiveDeep} name="remove" size={24} />
               </Pressable>
               <View style={styles.stepperDisplay}>
                 <Text style={styles.stepperDisplayText}>
@@ -1227,7 +1302,7 @@ export default function OrderDetailScreen() {
                 }
                 style={styles.stepperBtn}
               >
-                <Ionicons color="#FFFFFF" name="add" size={24} />
+                <Ionicons color={colors.executiveDeep} name="add" size={24} />
               </Pressable>
             </View>
 
@@ -1280,7 +1355,7 @@ export default function OrderDetailScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHead}>
-              <Ionicons color="#EF4444" name="close-circle" size={26} />
+              <Ionicons color={colors.danger} name="close-circle" size={26} />
               <Text style={styles.modalTitle}>Rechazar Todo el Pedido</Text>
             </View>
 
@@ -1296,7 +1371,7 @@ export default function OrderDetailScreen() {
                   ]}
                 >
                   <Ionicons
-                    color={rejectionReason === r ? '#EF4444' : colors.textMuted}
+                    color={rejectionReason === r ? colors.dangerDark : colors.textMuted}
                     name={
                       rejectionReason === r
                         ? 'radio-button-on'
@@ -1325,7 +1400,7 @@ export default function OrderDetailScreen() {
                   <Image source={{ uri: photoUri }} style={styles.podPhotoThumb} />
                   <View style={{ flex: 1 }}>
                     <View style={styles.podAttachedBadge}>
-                      <Ionicons color="#10B981" name="checkmark-circle" size={14} />
+                      <Ionicons color={colors.success} name="checkmark-circle" size={14} />
                       <Text style={styles.podAttachedBadgeText}>Evidencia Fotográfica Lista</Text>
                     </View>
                     <Text style={styles.podRetakeText}>Toca para cambiar foto</Text>
@@ -1333,7 +1408,7 @@ export default function OrderDetailScreen() {
                 </View>
               ) : (
                 <View style={[styles.podInner, { flexDirection: 'row', gap: 10, paddingVertical: 10 }]}>
-                  <Ionicons color="#38BDF8" name="camera" size={20} />
+                  <Ionicons color={colors.primary} name="camera" size={20} />
                   <Text style={styles.podButtonTitle}>Foto Fachada / Negocio Cerrado</Text>
                 </View>
               )}
@@ -1421,23 +1496,31 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   stepTabActive: {
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
   },
   stepBadge: {
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepBadgeActive: {
     backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
   stepBadgeText: {
-    color: '#FFFFFF',
+    color: colors.textSecondary,
     fontSize: 12,
     fontWeight: '900',
+  },
+  stepBadgeTextActive: {
+    color: '#FFFFFF',
   },
   stepLabel: {
     color: colors.textMuted,
@@ -1445,7 +1528,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   stepLabelActive: {
-    color: '#FFFFFF',
+    color: colors.primary,
     fontWeight: '900',
   },
   stepArrow: {
@@ -1457,8 +1540,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.xl,
     padding: spacing.lg,
     gap: spacing.md,
-    borderWidth: 2,
+    borderWidth: 1,
     borderColor: colors.border,
+    ...softShadow,
   },
   clientTop: {
     flexDirection: 'row',
@@ -1466,7 +1550,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   clientTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 20,
     fontWeight: '900',
   },
@@ -1479,7 +1563,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.background,
     borderRadius: radius.lg,
     padding: spacing.md,
     borderWidth: 1,
@@ -1496,7 +1580,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   addressText: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 14,
     fontWeight: '600',
     lineHeight: 18,
@@ -1505,7 +1589,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#0284C7',
+    backgroundColor: colors.primary,
+    borderTopWidth: 1,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 2,
+    borderBottomColor: '#1E3A8A',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 4,
     borderRadius: radius.md,
@@ -1535,9 +1623,10 @@ const styles = StyleSheet.create({
     textDecorationLine: 'line-through',
   },
   totalAmount: {
-    color: '#10B981',
+    color: colors.executiveDeep,
     fontSize: 24,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
 
   section: {
@@ -1550,7 +1639,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   manifestTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 15,
     fontWeight: '900',
     letterSpacing: 0.5,
@@ -1564,15 +1653,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-    borderColor: '#10B981',
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successBorder,
     borderWidth: 1,
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: 6,
     borderRadius: radius.pill,
   },
   checkAllText: {
-    color: '#10B981',
+    color: '#047857',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -1583,17 +1672,18 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.md,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: colors.border,
     gap: spacing.sm,
+    ...softShadow,
   },
   itemCardConfirmed: {
-    borderColor: '#10B981',
-    backgroundColor: '#0C1C17',
+    borderColor: colors.successBorder,
+    backgroundColor: colors.successSoft,
   },
   itemCardHasReturn: {
-    borderColor: '#F59E0B',
-    backgroundColor: '#1E190E',
+    borderColor: colors.warningBorder,
+    backgroundColor: colors.warningSoft,
   },
   itemTopRow: {
     flexDirection: 'row',
@@ -1604,22 +1694,22 @@ const styles = StyleSheet.create({
     width: 68,
     height: 56,
     borderRadius: radius.md,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
   },
   qtyBoxConfirmed: {
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
-    borderColor: '#10B981',
+    backgroundColor: '#D1FAE5',
+    borderColor: colors.successBorder,
   },
   qtyBoxReturn: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
-    borderColor: '#F59E0B',
+    backgroundColor: '#FEF3C7',
+    borderColor: colors.warningBorder,
   },
   qtyNumber: {
-    color: '#FFFFFF',
+    color: colors.executiveDeep,
     fontSize: 22,
     fontWeight: '900',
     lineHeight: 24,
@@ -1635,25 +1725,25 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   itemName: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 15,
     fontWeight: '800',
   },
   itemPriceSub: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 12,
   },
   confirmedBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    backgroundColor: '#D1FAE5',
     borderRadius: radius.sm,
     paddingHorizontal: spacing.sm,
     paddingVertical: 5,
   },
   confirmedBannerText: {
-    color: '#10B981',
+    color: '#047857',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1661,24 +1751,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 6,
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    backgroundColor: '#FEF3C7',
     borderRadius: radius.sm,
     padding: spacing.sm,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.3)',
+    borderColor: colors.warningBorder,
   },
   noveltyAlertTitle: {
-    color: '#F59E0B',
+    color: '#B45309',
     fontSize: 12,
     fontWeight: '800',
   },
   noveltyAlertReason: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 11,
     marginTop: 1,
   },
   noveltyAlertDelivered: {
-    color: '#10B981',
+    color: '#047857',
     fontSize: 11,
     fontWeight: '700',
     marginTop: 2,
@@ -1694,18 +1784,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successBorder,
     borderWidth: 1,
     borderRadius: radius.md,
     paddingVertical: 9,
   },
   btnItemConfirmActive: {
-    backgroundColor: '#10B981',
-    borderColor: '#10B981',
+    backgroundColor: colors.success,
+    borderColor: '#047857',
   },
   btnItemConfirmText: {
-    color: '#10B981',
+    color: '#047857',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -1718,18 +1808,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
+    backgroundColor: colors.warningSoft,
+    borderColor: colors.warningBorder,
     borderWidth: 1,
     borderRadius: radius.md,
     paddingVertical: 9,
   },
   btnItemNoveltyActive: {
     backgroundColor: '#D97706',
-    borderColor: '#F59E0B',
+    borderColor: '#B45309',
   },
   btnItemNoveltyText: {
-    color: '#F59E0B',
+    color: '#B45309',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -1744,7 +1834,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
   },
 
   manifestSummaryBox: {
@@ -1755,6 +1845,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     gap: 6,
     marginTop: spacing.xs,
+    ...softShadow,
   },
   summaryLine: {
     flexDirection: 'row',
@@ -1777,32 +1868,36 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   summaryTotalLabel: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '900',
   },
   summaryTotalValue: {
-    color: '#10B981',
+    color: colors.executiveDeep,
     fontSize: 18,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   proceedToPaymentBtn: {
-    backgroundColor: '#10B981',
+    backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.primaryPressed,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
     paddingVertical: spacing.md + 2,
     borderRadius: radius.xl,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#10B981',
-    shadowOpacity: 0.4,
-    shadowRadius: 10,
-    elevation: 6,
+    overflow: 'hidden',
+    ...executiveShadow,
     marginTop: spacing.xs,
   },
   proceedToPaymentBtnText: {
-    color: colors.onPrimary,
+    color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
 
   backToManifestBtn: {
@@ -1810,11 +1905,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     alignSelf: 'flex-start',
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.surface,
     paddingHorizontal: spacing.md,
     paddingVertical: 8,
     borderRadius: radius.pill,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderWidth: 1,
     marginBottom: spacing.xs,
   },
@@ -1835,10 +1930,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 2,
+    borderColor: colors.borderStrong,
+    borderWidth: 1.5,
     borderRadius: radius.lg,
     padding: spacing.md,
+    ...softShadow,
   },
   dropdownButtonActive: {
     borderColor: colors.primary,
@@ -1862,7 +1958,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs + 2,
   },
   dropdownSelectedTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 15,
     fontWeight: '800',
   },
@@ -1889,6 +1985,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     overflow: 'hidden',
     marginTop: 4,
+    ...softShadow,
   },
   dropdownItem: {
     flexDirection: 'row',
@@ -1899,7 +1996,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   dropdownItemSelected: {
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.primarySoft,
   },
   dropdownItemIcon: {
     width: 36,
@@ -1909,7 +2006,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   dropdownItemTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 14,
     fontWeight: '800',
   },
@@ -1926,10 +2023,13 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     borderWidth: 1,
     borderColor: colors.border,
+    ...softShadow,
   },
   receivedDisplayBox: {
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    backgroundColor: colors.background,
     borderRadius: radius.lg,
+    borderWidth: 1.5,
+    borderColor: colors.primaryBorder,
     padding: spacing.md,
     alignItems: 'center',
     gap: 4,
@@ -1941,9 +2041,10 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   receivedDisplayText: {
-    color: '#FFFFFF',
+    color: colors.executiveDeep,
     fontSize: 32,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   changeBadge: {
     flexDirection: 'row',
@@ -1952,16 +2053,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 5,
     borderRadius: radius.pill,
+    borderWidth: 1,
     marginTop: 4,
   },
   changeBadgeOk: {
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successBorder,
   },
   changeBadgeMissing: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    backgroundColor: colors.warningSoft,
+    borderColor: colors.warningBorder,
   },
   changeBadgeText: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '800',
   },
@@ -1971,29 +2075,34 @@ const styles = StyleSheet.create({
   },
   shortcutBtnPrimary: {
     flex: 1.4,
-    backgroundColor: '#10B981',
+    backgroundColor: colors.primary,
+    borderTopWidth: 1,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 2,
+    borderBottomColor: '#1E3A8A',
     borderRadius: radius.md,
     paddingVertical: spacing.sm + 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   shortcutBtnTextPrimary: {
-    color: '#04150F',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '900',
   },
   shortcutBtn: {
     flex: 1,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
+    borderBottomWidth: 2,
     borderRadius: radius.md,
     paddingVertical: spacing.sm + 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   shortcutBtnText: {
-    color: '#FFFFFF',
+    color: colors.executiveDeep,
     fontSize: 11,
     fontWeight: '800',
   },
@@ -2007,21 +2116,25 @@ const styles = StyleSheet.create({
   keypadKey: {
     flex: 1,
     height: 52,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.surface,
     borderRadius: radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
+    borderBottomWidth: 3,
+    borderBottomColor: '#CBD5E1',
   },
   keypadKeySpecial: {
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: colors.surfaceAlt,
   },
   keypadKeyPressed: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
+    transform: [{ translateY: 1 }],
   },
   keypadKeyText: {
-    color: '#FFFFFF',
+    color: colors.executiveDeep,
     fontSize: 22,
     fontWeight: '800',
   },
@@ -2033,6 +2146,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     gap: spacing.md,
+    ...softShadow,
   },
   transferCardHeader: {
     flexDirection: 'row',
@@ -2043,14 +2157,14 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.md,
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    backgroundColor: colors.primarySoft,
     borderWidth: 1,
-    borderColor: '#38BDF8',
+    borderColor: colors.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
   transferCardTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 16,
     fontWeight: '900',
   },
@@ -2068,23 +2182,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    backgroundColor: '#0284C7',
+    backgroundColor: colors.primary,
+    borderTopWidth: 1,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
     paddingVertical: spacing.md + 4,
     borderRadius: radius.xl,
-    shadowColor: '#0284C7',
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
+    overflow: 'hidden',
+    ...executiveShadow,
   },
   btnSoberTransferPressed: {
-    backgroundColor: '#0369A1',
-    transform: [{ scale: 0.98 }],
+    opacity: 0.9,
+    transform: [{ translateY: 2 }],
   },
   btnSoberTransferText: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   soberPolicyHint: {
     color: colors.textMuted,
@@ -2096,8 +2212,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    backgroundColor: '#0C1A24',
-    borderColor: '#38BDF8',
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
     borderWidth: 1,
     borderRadius: radius.lg,
     padding: spacing.md,
@@ -2106,7 +2222,7 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: radius.md,
-    backgroundColor: '#000000',
+    backgroundColor: colors.surfaceAlt,
   },
   transferAttachedDetails: {
     flex: 1,
@@ -2118,12 +2234,12 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   transferSuccessTagText: {
-    color: '#10B981',
+    color: '#047857',
     fontSize: 13,
     fontWeight: '800',
   },
   transferHintText: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 11,
   },
   retakePhotoButton: {
@@ -2133,7 +2249,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   retakePhotoButtonText: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2145,6 +2261,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     gap: spacing.md,
+    ...softShadow,
   },
   creditCardHeader: {
     flexDirection: 'row',
@@ -2155,14 +2272,14 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.md,
-    backgroundColor: 'rgba(168, 85, 247, 0.15)',
+    backgroundColor: '#F5F3FF',
     borderWidth: 1,
-    borderColor: '#A855F7',
+    borderColor: '#DDD6FE',
     alignItems: 'center',
     justifyContent: 'center',
   },
   creditCardTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 16,
     fontWeight: '900',
   },
@@ -2176,30 +2293,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    backgroundColor: '#9333EA',
+    backgroundColor: '#7C3AED',
+    borderTopWidth: 1,
+    borderTopColor: '#C4B5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#5B21B6',
     paddingVertical: spacing.md + 4,
     borderRadius: radius.xl,
-    shadowColor: '#9333EA',
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
     elevation: 4,
   },
   btnSoberCreditPressed: {
-    backgroundColor: '#7E22CE',
-    transform: [{ scale: 0.98 }],
+    backgroundColor: '#6D28D9',
+    transform: [{ translateY: 2 }],
   },
   btnSoberCreditText: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   creditAttachedBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    backgroundColor: '#1E1428',
-    borderColor: '#A855F7',
+    backgroundColor: '#F5F3FF',
+    borderColor: '#DDD6FE',
     borderWidth: 1,
     borderRadius: radius.lg,
     padding: spacing.md,
@@ -2208,10 +2326,10 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: colors.successSoft,
     alignItems: 'center',
     justifyContent: 'center',
-    borderColor: '#10B981',
+    borderColor: colors.successBorder,
     borderWidth: 1,
   },
   creditAttachedDetails: {
@@ -2224,12 +2342,12 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   creditSuccessTagText: {
-    color: '#10B981',
+    color: '#047857',
     fontSize: 13,
     fontWeight: '800',
   },
   creditHintText: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 11,
   },
   retakeSignatureButton: {
@@ -2239,7 +2357,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   retakeSignatureButtonText: {
-    color: '#A855F7',
+    color: '#7C3AED',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2251,23 +2369,23 @@ const styles = StyleSheet.create({
   podOptionCard: {
     flex: 1,
     backgroundColor: colors.surface,
-    borderWidth: 2,
-    borderColor: colors.border,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
     borderRadius: radius.lg,
     padding: spacing.md,
     minHeight: 90,
     justifyContent: 'center',
   },
   podOptionCardActive: {
-    borderColor: '#10B981',
-    backgroundColor: '#0F1E19',
+    borderColor: colors.successBorder,
+    backgroundColor: colors.successSoft,
   },
   podInner: {
     alignItems: 'center',
     gap: 4,
   },
   podButtonTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '800',
     marginTop: 2,
@@ -2286,16 +2404,16 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: '#000000',
+    backgroundColor: colors.surfaceAlt,
   },
   signatureThumbPlaceholder: {
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: '#0C1C17',
+    backgroundColor: '#D1FAE5',
     alignItems: 'center',
     justifyContent: 'center',
-    borderColor: '#10B981',
+    borderColor: colors.successBorder,
     borderWidth: 1,
   },
   podAttachedBadge: {
@@ -2304,12 +2422,12 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   podAttachedBadgeText: {
-    color: '#10B981',
+    color: '#047857',
     fontSize: 12,
     fontWeight: '800',
   },
   podRetakeText: {
-    color: '#38BDF8',
+    color: colors.primary,
     fontSize: 10,
     fontWeight: '700',
     marginTop: 2,
@@ -2329,42 +2447,46 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    backgroundColor: '#10B981',
+    backgroundColor: colors.success,
+    borderTopWidth: 1,
+    borderTopColor: '#6EE7B7',
+    borderBottomWidth: 3,
+    borderBottomColor: '#047857',
     borderRadius: radius.xl,
     paddingVertical: spacing.md + 4,
     paddingHorizontal: spacing.md,
-    shadowColor: '#10B981',
-    shadowOpacity: 0.5,
-    shadowRadius: 10,
-    elevation: 6,
+    elevation: 5,
   },
   btnDeliverCompleteBlue: {
-    backgroundColor: '#38BDF8',
-    shadowColor: '#38BDF8',
+    backgroundColor: colors.primary,
+    borderTopColor: '#93C5FD',
+    borderBottomColor: '#1E3A8A',
   },
   btnDeliverCompletePurple: {
-    backgroundColor: '#A855F7',
-    shadowColor: '#A855F7',
+    backgroundColor: '#7C3AED',
+    borderTopColor: '#C4B5FD',
+    borderBottomColor: '#5B21B6',
   },
   btnDeliverPressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.98 }],
+    opacity: 0.92,
+    transform: [{ translateY: 2 }],
   },
   btnDeliverText: {
-    color: '#04150F',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.3,
   },
   btnDeliverSub: {
-    color: '#04150F',
+    color: '#EFF6FF',
     fontSize: 11,
     fontWeight: '700',
-    opacity: 0.85,
   },
   btnDisabled: {
-    backgroundColor: colors.border,
-    opacity: 0.6,
+    backgroundColor: '#64748B',
+    borderTopColor: '#94A3B8',
+    borderBottomColor: '#475569',
+    opacity: 0.85,
   },
   btnRejectSide: {
     flex: 1,
@@ -2372,7 +2494,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: '#DC2626',
+    backgroundColor: colors.danger,
+    borderTopWidth: 1,
+    borderTopColor: '#FCA5A5',
+    borderBottomWidth: 3,
+    borderBottomColor: '#991B1B',
     borderRadius: radius.xl,
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.sm,
@@ -2384,12 +2510,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   btnRejectPressed: {
-    backgroundColor: '#B91C1C',
+    backgroundColor: colors.dangerDark,
   },
 
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'flex-end',
   },
   modalSheet: {
@@ -2408,19 +2534,19 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   modalTitle: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 18,
     fontWeight: '900',
   },
   modalItemInfo: {
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.background,
     padding: spacing.sm + 4,
     borderRadius: radius.md,
     borderColor: colors.border,
     borderWidth: 1,
   },
   modalItemName: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 15,
     fontWeight: '800',
   },
@@ -2430,7 +2556,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   modalLabel: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2444,36 +2570,37 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
+    borderBottomWidth: 2,
   },
   stepperDisplay: {
     minWidth: 140,
     alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    backgroundColor: colors.background,
     borderRadius: radius.lg,
     paddingVertical: spacing.sm + 2,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderWidth: 1.5,
+    borderColor: colors.primaryBorder,
   },
   stepperDisplayText: {
-    color: '#FFFFFF',
+    color: colors.executiveDeep,
     fontSize: 18,
     fontWeight: '900',
   },
   discountImpactBox: {
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    backgroundColor: colors.warningSoft,
     borderRadius: radius.md,
     padding: spacing.sm,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.3)',
+    borderColor: colors.warningBorder,
   },
   discountImpactText: {
-    color: '#F59E0B',
+    color: '#B45309',
     fontSize: 13,
     fontWeight: '800',
   },
@@ -2491,27 +2618,31 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   reasonChipActive: {
-    backgroundColor: 'rgba(245, 158, 11, 0.25)',
-    borderColor: '#F59E0B',
+    backgroundColor: colors.warningSoft,
+    borderColor: '#D97706',
   },
   reasonChipText: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 12,
     fontWeight: '600',
   },
   reasonChipTextActive: {
-    color: '#F59E0B',
+    color: '#B45309',
     fontWeight: '800',
   },
   confirmNoveltyBtn: {
-    backgroundColor: '#F59E0B',
+    backgroundColor: '#D97706',
+    borderBottomWidth: 3,
+    borderBottomColor: '#B45309',
     borderRadius: radius.lg,
     paddingVertical: spacing.md,
     alignItems: 'center',
     marginTop: spacing.xs,
   },
   confirmRejectBtn: {
-    backgroundColor: '#EF4444',
+    backgroundColor: colors.danger,
+    borderBottomWidth: 3,
+    borderBottomColor: '#991B1B',
     borderRadius: radius.lg,
     paddingVertical: spacing.md,
     alignItems: 'center',
@@ -2524,12 +2655,14 @@ const styles = StyleSheet.create({
   },
   modalCancelBtn: {
     backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
     borderRadius: radius.lg,
     paddingVertical: spacing.md,
     alignItems: 'center',
   },
   modalCancelText: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -2540,18 +2673,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.md,
   },
   rejectionCardActive: {
-    borderColor: '#EF4444',
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderColor: colors.dangerBorder,
+    backgroundColor: colors.dangerSoft,
   },
   rejectionCardText: {
-    color: '#FFFFFF',
+    color: colors.text,
     fontSize: 14,
     fontWeight: '700',
     flex: 1,

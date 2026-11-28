@@ -1,6 +1,6 @@
 {
   "name": "@micromaster/frontend",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "private": true,
   "scripts": {
     "dev": "vite",
@@ -9,12 +9,11 @@
     "start": "vite"
   },
   "dependencies": {
-    "@react-google-maps/api": "^2.20.8",
     "@tabler/icons-react": "^3.50.0",
     "axios": "^1.6.0",
     "bootstrap-icons": "^1.13.1",
-    "leaflet": "^1.9.4",
     "lucide-react": "^1.69.0",
+    "qrcode": "^1.5.4",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-router-dom": "^6.20.0"

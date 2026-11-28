@@ -4,6 +4,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\AdminController;
+use App\Http\Controllers\B2bPortalController;
+use App\Http\Controllers\CashClosureController;
+use App\Http\Controllers\ClientController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\LogisticsController;
 use App\Http\Controllers\MicroCostController;
@@ -12,22 +15,30 @@ use App\Http\Controllers\MicroDeliveryController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\SupplierController;
+use App\Http\Controllers\TraceabilityController;
 use App\Http\Controllers\WarehouseController;
 use App\Http\Middleware\RoleMiddleware;
 use App\Http\Middleware\ModulePermissionMiddleware;
 
-// Control de registro y roles: rutas publicas para registrar usuarios (quedan en espera de aprobacion) e iniciar sesion generando el token Sanctum
-Route::post('/auth/register', [AuthController::class, 'register'])
-    ->middleware('throttle:10,1')
-    ->name('api.v1.auth.register');
-
 Route::post('/auth/login', [AuthController::class, 'login'])
+    ->middleware('throttle:5,1')
     ->name('api.v1.auth.login');
 
-// Control de registro y roles: grupo protegido por auth:sanctum que verifica que cada peticion traiga un token valido antes de devolver el JSON
+// Endpoint dedicado de ingesta externa B2B / WhatsApp (validado con X-Integration-Key o Sanctum)
+Route::post('/integrations/orders', [OrderController::class, 'ingestExternalOrder'])
+    ->middleware('throttle:60,1')
+    ->name('api.v1.integrations.orders.store');
+
+// Portal público de clientes B2B (catálogo de embutidos, búsqueda por NIT/WhatsApp y pedidos idempotentes)
+Route::prefix('b2b')->middleware('throttle:60,1')->group(function () {
+    Route::get('/catalog', [B2bPortalController::class, 'catalog'])->name('api.v1.b2b.catalog');
+    Route::get('/client', [B2bPortalController::class, 'lookupClient'])->name('api.v1.b2b.client');
+    Route::post('/orders', [B2bPortalController::class, 'storeOrder'])->name('api.v1.b2b.orders.store');
+});
+
 Route::middleware(['auth:sanctum', 'write.guard'])->group(function () {
 
-    // Control de registro y roles: consulta del usuario autenticado, cierre de sesion y gestion de su perfil
     Route::get('/user', function (Request $request) {
         return $request->user();
     })->name('api.v1.user');
@@ -44,45 +55,74 @@ Route::middleware(['auth:sanctum', 'write.guard'])->group(function () {
     Route::patch('/profile/password', [ProfileController::class, 'updatePassword'])->name('api.v1.profile.password');
     Route::patch('/profile/preferences', [ProfileController::class, 'updatePreferences'])->name('api.v1.profile.preferences');
     Route::delete('/profile/sessions', [ProfileController::class, 'revokeSessions'])->name('api.v1.profile.sessions.destroy');
+    Route::delete('/profile/sessions/{tokenId}', [ProfileController::class, 'revokeSession'])->name('api.v1.profile.session.destroy');
 
-    // Comunicacion de peticiones (Dashboard): consulta general de indicadores y retorna un JSON al cliente
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('api.v1.dashboard.index');
 
-    // Llenado de CRUDs (Pedidos - OrderController): estructura index, store, show, update y destroy igual que en adminSena
-    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,OPERARIO_LOGISTICO,TRANSPORTISTA')->group(function () {
+    // Clientes B2B y Pedidos
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO,CONTADOR,TRANSPORTISTA')->group(function () {
+        Route::get('/clients', [ClientController::class, 'index'])->name('api.v1.clients.index');
+    });
+
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO,TRANSPORTISTA')->group(function () {
         Route::get('/orders', [OrderController::class, 'index'])->name('api.v1.orders.index');
         Route::get('/orders/{id}', [OrderController::class, 'show'])->name('api.v1.orders.show');
     });
 
-    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,OPERARIO_LOGISTICO')->group(function () {
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO')->group(function () {
+        Route::post('/clients', [ClientController::class, 'store'])->name('api.v1.clients.store');
+        Route::put('/clients/{id}', [ClientController::class, 'update'])->name('api.v1.clients.put');
+        Route::patch('/clients/{id}', [ClientController::class, 'update'])->name('api.v1.clients.update');
+        Route::delete('/clients/{id}', [ClientController::class, 'destroy'])->name('api.v1.clients.destroy');
+
         Route::post('/orders', [OrderController::class, 'store'])->name('api.v1.orders.store');
         Route::put('/orders/{id}', [OrderController::class, 'update'])->name('api.v1.orders.put');
         Route::patch('/orders/{id}', [OrderController::class, 'update'])->name('api.v1.orders.update');
         Route::delete('/orders/{id}', [OrderController::class, 'destroy'])->name('api.v1.orders.destroy');
         Route::post('/orders/bulk-release', [OrderController::class, 'bulkRelease'])->name('api.v1.orders.bulk-release');
-        Route::post('/orders/simulate-intake', [OrderController::class, 'simulateIntake'])->name('api.v1.orders.simulate-intake');
     });
 
-    // Llenado de CRUDs (Inventario y Lotes - MicroStockController): consulta de lotes, registro de entradas, cruce de ordenes y salidas
-    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,OPERARIO_LOGISTICO,SUPERVISOR_PRODUCCION,CONTADOR')->group(function () {
+    // Trazabilidad y Retiro Sanitario (Recall exclusivo Administrador)
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO,SUPERVISOR_PRODUCCION,CONTADOR')->group(function () {
+        Route::get('/traceability/batch/{code}', [TraceabilityController::class, 'show'])->name('api.v1.traceability.batch.show');
+    });
+
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR')->group(function () {
+        Route::post('/traceability/batch/{id}/recall', [TraceabilityController::class, 'recall'])->name('api.v1.traceability.batch.recall');
+    });
+
+    // Inventario, Proveedores y Lotes FEFO
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO,SUPERVISOR_PRODUCCION,CONTADOR')->group(function () {
+        Route::get('/suppliers', [SupplierController::class, 'index'])->name('api.v1.suppliers.index');
+        Route::get('/stock/tare-standards', [MicroStockController::class, 'tareStandards'])->name('api.v1.stock.tare-standards');
         Route::get('/stock/batches', [MicroStockController::class, 'index'])->name('api.v1.batches.index');
         Route::get('/inventory/summary', [MicroStockController::class, 'inventorySummary'])->name('api.v1.inventory.summary');
         Route::get('/stock/alerts', [MicroStockController::class, 'alerts'])->name('api.v1.stock.alerts');
         Route::get('/stock/ingredients', [MicroStockController::class, 'ingredientStock'])->name('api.v1.stock.ingredients');
         Route::get('/stock/purchase-orders', [MicroStockController::class, 'purchaseOrdersList'])->name('api.v1.purchase-orders.index');
+        Route::get('/stock/purchase-orders/{id}/invoice', [MicroStockController::class, 'downloadPurchaseOrderInvoice'])->name('api.v1.purchase-orders.invoice.show');
         Route::get('/stock/purchase-orders/{code}', [MicroStockController::class, 'purchaseOrder'])->name('api.v1.purchase-orders.show');
         Route::get('/stock/movements', [MicroStockController::class, 'movements'])->name('api.v1.stock.movements');
     });
 
-    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,OPERARIO_LOGISTICO')->group(function () {
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO')->group(function () {
+        Route::post('/suppliers', [SupplierController::class, 'store'])->name('api.v1.suppliers.store');
+        Route::patch('/suppliers/{id}', [SupplierController::class, 'update'])->name('api.v1.suppliers.update');
+        Route::delete('/suppliers/{id}', [SupplierController::class, 'destroy'])->name('api.v1.suppliers.destroy');
+
+        Route::post('/stock/purchase-orders', [MicroStockController::class, 'storePurchaseOrder'])->name('api.v1.purchase-orders.store');
+        Route::post('/stock/purchase-orders/{id}/invoice', [MicroStockController::class, 'uploadPurchaseOrderInvoice'])->name('api.v1.purchase-orders.invoice.store');
+
         Route::post('/stock/batches', [MicroStockController::class, 'store'])->name('api.v1.batches.store');
         Route::patch('/stock/batches/{id}/block', [MicroStockController::class, 'block'])->name('api.v1.batches.block');
         Route::post('/stock/entry', [MicroStockController::class, 'entry'])->name('api.v1.stock.entry');
         Route::post('/stock/reception-match', [MicroStockController::class, 'receptionMatch'])->name('api.v1.stock.reception-match');
         Route::post('/stock/exit', [MicroStockController::class, 'exit'])->name('api.v1.stock.exit');
         Route::post('/stock/qr-scan', [MicroStockController::class, 'qrScan'])->name('api.v1.stock.qr-scan');
+    });
 
-        // Comunicacion de peticiones (Bodega Movil - WarehouseController): rutas para picking FEFO, recepcion en muelle y auditoria
+    // Bodega Móvil & Picking FEFO (Supervisor Logístico, Operario Bodega Móvil y Admin)
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO,OPERARIO_BODEGA')->group(function () {
         Route::get('/warehouse/hub', [WarehouseController::class, 'hub'])->name('api.v1.warehouse.hub');
         Route::get('/warehouse/picking/approved-orders', [WarehouseController::class, 'approvedOrders'])->name('api.v1.warehouse.approved-orders');
         Route::post('/warehouse/picking/complete-order', [WarehouseController::class, 'completeOrderPicking'])->name('api.v1.warehouse.complete-order');
@@ -102,7 +142,7 @@ Route::middleware(['auth:sanctum', 'write.guard'])->group(function () {
         Route::post('/warehouse/audit/finalize-zone', [WarehouseController::class, 'finalizeZone'])->name('api.v1.warehouse.audit.finalize-zone');
     });
 
-    // Llenado de CRUDs (Recetas y Produccion - MicroCostController): listado, creacion, edicion y eliminacion de recetas y tandas
+    // Recetas y Producción BOM/WIP
     Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_PRODUCCION')->group(function () {
         Route::get('/cost/recipes', [MicroCostController::class, 'recipes'])->name('api.v1.recipes.index');
         Route::post('/cost/recipes', [MicroCostController::class, 'storeRecipe'])->name('api.v1.recipes.store');
@@ -123,28 +163,39 @@ Route::middleware(['auth:sanctum', 'write.guard'])->group(function () {
         Route::post('/cost/floor-waste', [MicroCostController::class, 'storeFloorWaste'])->name('api.v1.floor-waste.store');
     });
 
-    // Llenado de CRUDs (Rutas y Entregas - LogisticsController / MicroDeliveryController): consulta, creacion y actualizacion de rutas y entregas
-    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,OPERARIO_LOGISTICO,TRANSPORTISTA')->group(function () {
+    // Rutas, Despachos, Devoluciones y Cierre de Caja Real
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO,TRANSPORTISTA')->group(function () {
         Route::get('/delivery/routes', [LogisticsController::class, 'routes'])->name('api.v1.routes.index');
         Route::get('/delivery/routes/{id}', [LogisticsController::class, 'routeDetail'])->name('api.v1.routes.show');
-        Route::get('/delivery/orders', [MicroDeliveryController::class, 'orders'])->name('api.v1.delivery.orders');
         Route::get('/delivery/incidents', [LogisticsController::class, 'incidents'])->name('api.v1.incidents.index');
         Route::post('/delivery/incidents', [LogisticsController::class, 'storeIncident'])->name('api.v1.incidents.store');
         Route::post('/delivery/location', [LogisticsController::class, 'sendLocation'])->name('api.v1.delivery.location');
-        Route::post('/delivery/verify-otp', [MicroDeliveryController::class, 'verifyOtp'])->name('api.v1.delivery.verify-otp');
         Route::patch('/delivery/update-payment', [MicroDeliveryController::class, 'updatePayment'])->name('api.v1.delivery.update-payment');
-        Route::post('/delivery/complete-payment', [MicroDeliveryController::class, 'completePayment'])->name('api.v1.delivery.complete-payment');
+        Route::post('/delivery/orders/{id}/return', [LogisticsController::class, 'recordReturn'])->name('api.v1.delivery.orders.return');
+        Route::post('/driver/deliveries/{id}/complete', [MicroDeliveryController::class, 'completeDelivery'])->name('api.v1.driver.deliveries.complete');
+        Route::post('/driver/deliveries/{id}/reject', [MicroDeliveryController::class, 'rejectDelivery'])->name('api.v1.driver.deliveries.reject');
     });
 
-    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,OPERARIO_LOGISTICO')->group(function () {
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO,CONTADOR,TRANSPORTISTA')->group(function () {
+        Route::get('/delivery/orders', [MicroDeliveryController::class, 'orders'])->name('api.v1.delivery.orders');
+    });
+
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO,CONTADOR')->group(function () {
+        Route::get('/cash-closures', [CashClosureController::class, 'index'])->name('api.v1.cash-closures.index');
+        Route::get('/cash-closures/pending', [CashClosureController::class, 'pending'])->name('api.v1.cash-closures.pending');
+        Route::post('/cash-closures', [CashClosureController::class, 'store'])->name('api.v1.cash-closures.store');
+    });
+
+    Route::middleware(RoleMiddleware::class.':ADMINISTRADOR,SUPERVISOR_LOGISTICO')->group(function () {
         Route::post('/delivery/routes', [LogisticsController::class, 'storeRoute'])->name('api.v1.routes.store');
         Route::put('/delivery/routes/{id}', [LogisticsController::class, 'updateRoute'])->name('api.v1.routes.put');
         Route::patch('/delivery/routes/{id}', [LogisticsController::class, 'updateRoute'])->name('api.v1.routes.update');
+        Route::post('/delivery/routes/{id}/close', [LogisticsController::class, 'closeRoute'])->name('api.v1.routes.close');
         Route::get('/delivery/drivers', [LogisticsController::class, 'drivers'])->name('api.v1.drivers.index');
         Route::patch('/delivery/incidents/{id}', [LogisticsController::class, 'updateIncident'])->name('api.v1.incidents.update');
     });
 
-    // Comunicacion de peticiones (Reportes Contables - ReportController): consultas financieras y descargas en JSON/Excel
+    // Reportes Contables y Finanzas
     Route::middleware(ModulePermissionMiddleware::class.':reports_simulations')->group(function () {
         Route::get('/reports', [ReportController::class, 'index'])->name('api.v1.reports.index');
         Route::get('/reports/financial-kpis', [ReportController::class, 'financialKpis'])->name('api.v1.reports.financial-kpis');
@@ -159,17 +210,19 @@ Route::middleware(['auth:sanctum', 'write.guard'])->group(function () {
         Route::get('/reports/download', [ReportController::class, 'download'])->name('api.v1.reports.download');
     });
 
-    // Control de registro y roles + Llenado de CRUDs (Usuarios y Empresa - AdminController): gestion de usuarios y aprobaciones
+    // Administración, Switch de Emergencia, Matriz RBAC y Audit Logs
     Route::middleware(RoleMiddleware::class.':ADMINISTRADOR')->group(function () {
         Route::get('/settings/users', [AdminController::class, 'indexUsers'])->name('api.v1.users.index');
         Route::post('/settings/users', [AdminController::class, 'storeUser'])->name('api.v1.users.store');
         Route::put('/settings/users/{user}', [AdminController::class, 'updateUser'])->name('api.v1.users.put');
         Route::patch('/settings/users/{user}', [AdminController::class, 'updateUser'])->name('api.v1.users.update');
         Route::patch('/settings/users/{user}/status', [AdminController::class, 'toggleUserStatus'])->name('api.v1.users.status');
+        Route::get('/settings/rbac-matrix', [AdminController::class, 'rbacMatrix'])->name('api.v1.settings.rbac-matrix');
 
         Route::get('/admin/pending-users', [AdminController::class, 'pendingUsers'])->name('api.v1.admin.pending-users');
         Route::post('/admin/users/{user}/approve', [AdminController::class, 'approveUser'])->name('api.v1.admin.users.approve');
         Route::post('/admin/users/{user}/reject', [AdminController::class, 'rejectUser'])->name('api.v1.admin.users.reject');
+        Route::post('/admin/users/{user}/emergency-revoke', [AdminController::class, 'emergencyRevoke'])->name('api.v1.admin.users.emergency-revoke');
 
         Route::get('/settings/company', [AdminController::class, 'showCompany'])->name('api.v1.company.show');
         Route::put('/settings/company', [AdminController::class, 'updateCompany'])->name('api.v1.company.put');
@@ -180,5 +233,6 @@ Route::middleware(['auth:sanctum', 'write.guard'])->group(function () {
         Route::post('/admin/approvals/{id}/action', [AdminController::class, 'actionApproval'])->name('api.v1.admin.approvals.action');
         Route::get('/admin/critical-alerts', [AdminController::class, 'criticalAlerts'])->name('api.v1.admin.critical-alerts');
         Route::patch('/admin/critical-alerts/{id}/dismiss', [AdminController::class, 'dismissCriticalAlert'])->name('api.v1.admin.critical-alerts.dismiss');
+        Route::get('/admin/audit-logs', [AdminController::class, 'auditLogs'])->name('api.v1.admin.audit-logs');
     });
 });

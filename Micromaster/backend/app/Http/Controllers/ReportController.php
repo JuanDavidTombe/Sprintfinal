@@ -5,13 +5,17 @@ namespace App\Http\Controllers;
 use App\Models\Batch;
 use App\Models\FloorWaste;
 use App\Models\Ingredient;
+use App\Models\InventoryMovement;
 use App\Models\InventorySnapshot;
 use App\Models\Order;
 use App\Models\Recipe;
+use App\Services\AuditLogService;
+use App\Services\InventoryValuationService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class ReportController extends Controller
 {
@@ -42,29 +46,42 @@ class ReportController extends Controller
         $receivablesTotal = $pendingOrders->sum(fn ($o) => (float)$o->amount - (float)($o->received_amount ?? 0));
         $receivablesCount = $pendingOrders->count();
 
-        $ingredients = Ingredient::with(['batches' => fn ($q) => $q->where('is_quarantined', false)])->get();
-        $totalInventoryValuation = $ingredients->sum(function ($ing) {
-            $stock = (float)$ing->batches->sum('quantity');
-            $cost = (float)$ing->cost_per_unit;
-            return $stock * $cost;
-        });
+        $valuation = InventoryValuationService::getValuation();
+        $totalInventoryValuation = $valuation['available_value'];
 
-        $completedOrders = Order::whereIn('payment_status', ['completed', 'confirmed', 'paid'])->get();
-        if ($completedOrders->isEmpty()) {
-            $completedOrders = Order::all();
-        }
-        $grossSales = $completedOrders->sum(fn ($o) => (float)$o->amount);
-        
-        $cogs = $grossSales * 0.62;
-        $grossMargin = $grossSales - $cogs;
-        $grossMarginPercentage = $grossSales > 0 ? round(($grossMargin / $grossSales) * 100, 1) : 0;
+        $salesOrders = Order::where('status', '!=', 'cancelled')
+            ->where(function ($q) {
+                $q->where('status', 'delivered')
+                    ->orWhereIn('payment_status', ['completed', 'confirmed', 'paid']);
+            })
+            ->whereBetween('created_at', [$startOfMonth, $endOfMonth])
+            ->get(['id', 'amount']);
 
-        $monthWastes = FloorWaste::whereBetween('created_at', [$startOfMonth, $endOfMonth])->get();
-        if ($monthWastes->isEmpty()) {
-            $monthWastes = FloorWaste::all();
-        }
-        $wasteTotalCost = $monthWastes->sum(fn ($w) => (float)$w->total_cost);
-        $wasteTotalQty = $monthWastes->sum(fn ($w) => (float)$w->quantity);
+        $grossSales = (float) $salesOrders->sum(fn ($o) => (float) $o->amount);
+        $salesOrderIds = $salesOrders->pluck('id')->all();
+
+        $cogs = empty($salesOrderIds) ? 0.0 : (float) DB::table('order_item_lots')
+            ->join('order_items', 'order_item_lots.order_item_id', '=', 'order_items.id')
+            ->whereIn('order_items.order_id', $salesOrderIds)
+            ->selectRaw('COALESCE(SUM(order_item_lots.quantity_dispatched * order_item_lots.unit_cost), 0) as total_cogs')
+            ->value('total_cogs');
+
+        $cogs = round($cogs, 2);
+        $grossMargin = round($grossSales - $cogs, 2);
+        $grossMarginPercentage = $grossSales > 0 ? round(($grossMargin / $grossSales) * 100, 1) : 0.0;
+
+        $floorWasteCost = (float) FloorWaste::whereBetween('created_at', [$startOfMonth, $endOfMonth])->sum('total_cost');
+        $floorWasteQty = (float) FloorWaste::whereBetween('created_at', [$startOfMonth, $endOfMonth])->sum('quantity');
+        $floorWasteCount = FloorWaste::whereBetween('created_at', [$startOfMonth, $endOfMonth])->count();
+
+        $quarantineMovements = InventoryMovement::where('type', 'waste')
+            ->where('reference_type', '!=', 'FloorWaste')
+            ->whereBetween('occurred_at', [$startOfMonth, $endOfMonth])
+            ->get();
+
+        $wasteTotalCost = round($floorWasteCost + (float) $quarantineMovements->sum('total_cost'), 2);
+        $wasteTotalQty = round($floorWasteQty + (float) $quarantineMovements->sum('quantity'), 4);
+        $wasteRecordsCount = $floorWasteCount + $quarantineMovements->count();
 
         return response()->json([
             'kpis' => [
@@ -85,13 +102,13 @@ class ReportController extends Controller
                     'cogs' => $cogs,
                     'gross_margin' => $grossMargin,
                     'margin_percentage' => $grossMarginPercentage,
-                    'description' => 'Margen bruto operacional estimado de ventas realizadas',
+                    'description' => 'Margen bruto operacional calculado con COGS real por trazabilidad de lotes despachados',
                 ],
                 'wastes_valuation' => [
                     'title' => 'Mermas Valorizadas del Mes',
                     'total_amount' => $wasteTotalCost,
                     'total_quantity' => $wasteTotalQty,
-                    'records_count' => $monthWastes->count(),
+                    'records_count' => $wasteRecordsCount,
                     'description' => 'Pérdida económica por desperdicio, contaminación o caídas en planta',
                 ],
             ],
@@ -106,16 +123,16 @@ class ReportController extends Controller
             return $this->forbidden();
         }
 
+        $valuation = InventoryValuationService::getValuation();
+        $totalValuation = $valuation['available_value'];
+
         $ingredients = Ingredient::with(['batches' => fn ($q) => $q->where('is_quarantined', false)])->orderBy('name')->get();
-        $totalValuation = $ingredients->sum(function ($i) {
-            return (float)$i->batches->sum('quantity') * (float)$i->cost_per_unit;
-        });
-        $totalStock = $ingredients->sum(fn ($i) => (float)$i->batches->sum('quantity'));
+        $totalStock = (float) $ingredients->sum(fn ($i) => (float)$i->batches->sum('quantity'));
 
         $items = $ingredients->map(function ($ing) use ($totalValuation) {
             $stock = (float)$ing->batches->sum('quantity');
             $cpu = (float)$ing->cost_per_unit;
-            $costTotal = $stock * $cpu;
+            $costTotal = (float)$ing->batches->sum(fn ($b) => (float)$b->quantity * (float)($b->unit_cost ?? $cpu));
             $sharePercentage = $totalValuation > 0 ? round(($costTotal / $totalValuation) * 100, 2) : 0;
 
             return [
@@ -124,7 +141,7 @@ class ReportController extends Controller
                 'unit' => $ing->unit,
                 'stock' => $stock,
                 'unit_cost' => $cpu,
-                'total_cost' => $costTotal,
+                'total_cost' => round($costTotal, 2),
                 'share_percentage' => $sharePercentage,
             ];
         });
@@ -157,7 +174,7 @@ class ReportController extends Controller
 
     public function closeInventorySnapshot(Request $request)
     {
-        if (! $this->checkReports()) {
+        if (! $this->checkReports() || ! Gate::allows('inventory.snapshot')) {
             return $this->forbidden();
         }
 
@@ -193,6 +210,11 @@ class ReportController extends Controller
             ]
         );
 
+        AuditLogService::log('inventory.snapshot_closed', 'InventorySnapshot', $snapshot->id, null, [
+            'period' => $period,
+            'total_valuation' => round((float) $totalValuation, 2),
+        ]);
+
         return response()->json([
             'message' => "El inventario para el periodo {$period} ha sido cerrado y congelado exitosamente.",
             'snapshot' => [
@@ -214,6 +236,8 @@ class ReportController extends Controller
         }
 
         $orders = Order::with('reconciledBy')
+            ->where('payment_method', '!=', 'cash')
+            ->where('status', '!=', 'cancelled')
             ->orderByDesc('id')
             ->get()
             ->map(function ($o) {
@@ -262,17 +286,25 @@ class ReportController extends Controller
 
     public function reconcileOrder(Request $request, $id)
     {
-        if (! $this->checkReports()) {
+        if (! $this->checkReports() || ! Gate::allows('bank.reconcile')) {
             return $this->forbidden();
         }
 
+        $data = $request->validate([
+            'is_bank_reconciled' => 'required|boolean',
+            'bank_name' => 'required|string|max:100',
+            'bank_reference' => 'required_if:is_bank_reconciled,true|nullable|string|max:100',
+            'bank_fee' => 'nullable|numeric|min:0',
+        ]);
+
         $order = Order::findOrFail($id);
 
-        $isReconciled = $request->boolean('is_bank_reconciled');
-        $bankName = $request->input('bank_name', $order->bank_name ?: 'Bancolombia');
-        $bankReference = $request->input('bank_reference', $order->bank_reference ?: '');
-        $bankFee = (float)$request->input('bank_fee', 0);
+        $isReconciled = filter_var($data['is_bank_reconciled'], FILTER_VALIDATE_BOOLEAN);
+        $bankName = $data['bank_name'];
+        $bankReference = $data['bank_reference'] ?? '';
+        $bankFee = isset($data['bank_fee']) ? (float)$data['bank_fee'] : 0.0;
 
+        $oldReconciled = (bool) $order->is_bank_reconciled;
         $order->update([
             'is_bank_reconciled' => $isReconciled,
             'bank_name' => $bankName,
@@ -280,6 +312,15 @@ class ReportController extends Controller
             'bank_fee' => $bankFee,
             'reconciled_at' => $isReconciled ? now() : null,
             'reconciled_by' => $isReconciled ? Auth::id() : null,
+        ]);
+
+        AuditLogService::log('bank.order_reconciled', 'Order', $order->id, [
+            'is_bank_reconciled' => $oldReconciled,
+        ], [
+            'is_bank_reconciled' => $isReconciled,
+            'bank_name' => $bankName,
+            'bank_reference' => $bankReference,
+            'bank_fee' => $bankFee,
         ]);
 
         return response()->json([
@@ -330,7 +371,8 @@ class ReportController extends Controller
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
             foreach ($rows as $row) {
-                fputcsv($out, $row, ';');
+                $sanitizedRow = array_map(fn ($cell) => $this->sanitizeCsvCell($cell), $row);
+                fputcsv($out, $sanitizedRow, ';');
             }
             fclose($out);
         };
@@ -344,37 +386,80 @@ class ReportController extends Controller
     private function buildKardexRows(Carbon $from, Carbon $to): array
     {
         $rows = [
-            ['LIBRO MAYOR DE INVENTARIOS (KARDEX VALORIZADO)'],
+            ['LIBRO MAYOR DE INVENTARIOS (KARDEX MOVIMIENTOS REALES)'],
             ['Periodo Contable:', $from->toDateString() . ' al ' . $to->toDateString()],
             ['Moneda:', 'COP (Pesos Colombianos)'],
+            ['Generado por:', Auth::user()?->name ?? 'Contabilidad'],
             [],
-            ['ID Insumo', 'Nombre Insumo', 'Unidad', 'Stock Físico', 'Costo Promedio Unitario (CPU)', 'Valor Total Inventario COP', 'Estado Stock']
+            [
+                'ID Movimiento',
+                'Fecha y Hora',
+                'Tipo Movimiento',
+                'Código Lote',
+                'Insumo / Producto',
+                'Unidad',
+                'Flujo (Entrada / Salida)',
+                'Cantidad',
+                'Costo Unitario COP',
+                'Costo Total COP',
+                'Referencia',
+                'Notas',
+            ]
         ];
 
-        $ingredients = Ingredient::with(['batches' => fn ($q) => $q->where('is_quarantined', false)])->orderBy('name')->get();
-        $totalVal = 0;
+        $movements = InventoryMovement::with(['batch', 'ingredient'])
+            ->whereBetween('occurred_at', [$from, $to])
+            ->orderBy('occurred_at', 'asc')
+            ->get();
 
-        foreach ($ingredients as $ing) {
-            $cost = (float)$ing->cost_per_unit;
-            $stock = (float)$ing->batches->sum('quantity');
-            $total = $stock * $cost;
-            $totalVal += $total;
+        $totalInCost = 0.0;
+        $totalOutCost = 0.0;
 
-            $status = $stock <= 0 ? 'Agotado' : ($stock < 20 ? 'Stock Bajo' : 'Normal');
+        $typeLabels = [
+            'in' => 'Entrada Recepción / Proveedor',
+            'in_pt' => 'Entrada Producto Terminado (PT)',
+            'out_wip' => 'Salida Producción (WIP)',
+            'out_sale' => 'Salida Despacho / Venta',
+            'waste' => 'Baja por Merma / Decomiso',
+            'adjustment' => 'Ajuste de Inventario',
+        ];
+
+        foreach ($movements as $m) {
+            $isEntry = in_array($m->type, ['in', 'in_pt'], true);
+            $flowType = $isEntry ? 'ENTRADA' : 'SALIDA';
+            $qty = (float) $m->quantity;
+            $unitCost = (float) ($m->unit_cost ?? $m->ingredient?->cost_per_unit ?? 0);
+            $totalCost = (float) ($m->total_cost ?? round($qty * $unitCost, 2));
+
+            if ($isEntry) {
+                $totalInCost += $totalCost;
+            } else {
+                $totalOutCost += $totalCost;
+            }
 
             $rows[] = [
-                $ing->id,
-                $ing->name,
-                $ing->unit,
-                number_format($stock, 2, ',', '.'),
-                number_format($cost, 2, ',', '.'),
-                number_format($total, 2, ',', '.'),
-                $status,
+                $m->id,
+                $m->occurred_at ? Carbon::parse($m->occurred_at)->format('Y-m-d H:i:s') : $m->created_at->format('Y-m-d H:i:s'),
+                $typeLabels[$m->type] ?? strtoupper($m->type),
+                $m->batch?->batch_code ?? 'N/A',
+                $m->ingredient?->name ?? 'Insumo',
+                $m->ingredient?->unit ?? 'kg',
+                $flowType,
+                number_format($qty, 4, ',', '.'),
+                number_format($unitCost, 2, ',', '.'),
+                number_format($totalCost, 2, ',', '.'),
+                $m->reference_type ? ($m->reference_type . ($m->reference_id ? ' #' . $m->reference_id : '')) : '-',
+                $m->notes ?? '-',
             ];
         }
 
         $rows[] = [];
-        $rows[] = ['TOTAL GENERAL VALORIZACIÓN:', '', '', '', '', number_format($totalVal, 2, ',', '.'), 'COP'];
+        $rows[] = [
+            'TOTALES:', '', '', '', '', '', '',
+            'Total Entradas COP:', number_format($totalInCost, 2, ',', '.'),
+            'Total Salidas COP:', number_format($totalOutCost, 2, ',', '.'),
+            'Balance Neto COP:', number_format($totalInCost - $totalOutCost, 2, ',', '.')
+        ];
 
         return $rows;
     }
@@ -390,9 +475,6 @@ class ReportController extends Controller
         ];
 
         $orders = Order::whereBetween('created_at', [$from, $to])->orderByDesc('id')->get();
-        if ($orders->isEmpty()) {
-            $orders = Order::orderByDesc('id')->get();
-        }
 
         $totalSales = 0;
         $totalFees = 0;
@@ -443,10 +525,6 @@ class ReportController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        if ($wastes->isEmpty()) {
-            $wastes = FloorWaste::with('ingredient', 'user')->orderByDesc('id')->get();
-        }
-
         $totalLoss = 0;
 
         foreach ($wastes as $w) {
@@ -471,6 +549,20 @@ class ReportController extends Controller
         $rows[] = ['TOTAL PÉRDIDAS POR MERMAS:', '', '', '', '', '', number_format($totalLoss, 2, ',', '.'), 'COP'];
 
         return $rows;
+    }
+
+    protected function sanitizeCsvCell(mixed $val): mixed
+    {
+        if (is_numeric($val) || is_null($val) || is_bool($val)) {
+            return $val;
+        }
+
+        $str = (string) $val;
+        if ($str !== '' && in_array($str[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'" . $str;
+        }
+
+        return $str;
     }
 
     public function costs()

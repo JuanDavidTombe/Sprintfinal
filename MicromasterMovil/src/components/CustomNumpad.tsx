@@ -3,7 +3,7 @@ import * as Haptics from 'expo-haptics';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius, spacing } from '@/constants/theme';
+import { colors, executiveShadow, radius, softShadow, spacing } from '@/constants/theme';
 
 interface CustomNumpadProps {
   value: string;
@@ -147,7 +147,7 @@ export function CustomNumpad({
             onPress={handleBackspace}
             style={({ pressed }) => [styles.keyButton, styles.specialKey, pressed && styles.keyPressed]}
           >
-            <Ionicons color="#CBD5E1" name="backspace-outline" size={28} />
+            <Ionicons color={colors.executiveDeep} name="backspace-outline" size={26} />
           </Pressable>
         </View>
       </View>
@@ -169,11 +169,13 @@ export function CustomNumpad({
               style={({ pressed }) => [
                 styles.confirmBtn,
                 { backgroundColor: confirmColor },
-                pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] },
+                pressed && { opacity: 0.9, transform: [{ translateY: 2 }, { scale: 0.99 }] },
               ]}
             >
-              <Ionicons color="#04150F" name="checkmark-circle" size={26} />
-              <Text style={styles.confirmBtnText}>{confirmLabel}</Text>
+              <Ionicons color={colors.onPrimary} name="checkmark-circle" size={20} />
+              <Text numberOfLines={1} style={styles.confirmBtnText}>
+                {confirmLabel}
+              </Text>
             </Pressable>
           ) : null}
         </View>
@@ -184,34 +186,35 @@ export function CustomNumpad({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderRadius: radius.xl,
     padding: spacing.md,
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: colors.border,
     width: '100%',
+    ...softShadow,
   },
   header: {
     marginBottom: spacing.xs,
     alignItems: 'center',
   },
   title: {
-    color: '#F8FAFC',
+    color: colors.text,
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: '800',
     textAlign: 'center',
   },
   subtitle: {
-    color: '#94A3B8',
+    color: colors.textMuted,
     fontSize: 13,
     marginTop: 2,
     textAlign: 'center',
   },
   displayContainer: {
-    backgroundColor: '#020617',
+    backgroundColor: colors.background,
     borderRadius: radius.md,
-    borderWidth: 2,
-    borderColor: '#334155',
+    borderWidth: 1.5,
+    borderColor: colors.primaryBorder,
     paddingVertical: 12,
     paddingHorizontal: 16,
     marginVertical: spacing.sm,
@@ -226,25 +229,28 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   displayText: {
-    color: '#38BDF8',
+    color: colors.executiveDeep,
     fontSize: 34,
     fontWeight: '900',
-    letterSpacing: 1,
+    letterSpacing: 0.5,
+    fontVariant: ['tabular-nums'],
   },
   unitText: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 18,
     fontWeight: '700',
     marginLeft: 8,
   },
   clearBadge: {
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: radius.pill,
   },
   clearBadgeText: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -259,29 +265,34 @@ const styles = StyleSheet.create({
   keyButton: {
     flex: 1,
     height: 60,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.surface,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#334155',
-    elevation: 2,
+    borderColor: colors.borderStrong,
+    borderBottomWidth: 3,
+    borderBottomColor: '#CBD5E1',
+    elevation: 1,
   },
   specialKey: {
-    backgroundColor: '#0F172A',
-    borderColor: '#334155',
+    backgroundColor: colors.surfaceAlt,
+    borderColor: colors.borderStrong,
+    borderBottomColor: '#C8BEB2',
   },
   keyPressed: {
-    backgroundColor: '#38BDF8',
-    transform: [{ scale: 0.96 }],
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
+    borderBottomColor: colors.primary,
+    transform: [{ translateY: 2 }, { scale: 0.98 }],
   },
   keyText: {
-    color: '#F8FAFC',
+    color: colors.executiveDeep,
     fontSize: 26,
     fontWeight: '800',
   },
   specialKeyText: {
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 24,
     fontWeight: '700',
   },
@@ -293,35 +304,43 @@ const styles = StyleSheet.create({
   cancelBtn: {
     flex: 1,
     height: 56,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.surface,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#475569',
+    borderColor: colors.borderStrong,
+    borderBottomWidth: 2,
   },
   cancelPressed: {
-    opacity: 0.7,
+    opacity: 0.8,
+    transform: [{ translateY: 1 }],
   },
   cancelBtnText: {
-    color: '#CBD5E1',
-    fontSize: 16,
+    color: colors.textSecondary,
+    fontSize: 15,
     fontWeight: '700',
   },
   confirmBtn: {
     flex: 2,
     height: 56,
+    paddingHorizontal: 12,
     borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
-    elevation: 4,
+    gap: 6,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.28)',
+    borderBottomWidth: 3,
+    borderBottomColor: 'rgba(15, 41, 74, 0.38)',
+    ...executiveShadow,
   },
   confirmBtnText: {
-    color: '#04150F',
-    fontSize: 18,
+    color: colors.onPrimary,
+    fontSize: 14,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.2,
+    flexShrink: 1,
   },
 });

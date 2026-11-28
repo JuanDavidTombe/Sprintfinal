@@ -266,7 +266,7 @@ export function MicroMasterLogo({ size = 40, className = '' }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className={`rounded-xl bg-slate-950 border border-lime-400/40 flex items-center justify-center shrink-0 shadow-xs relative overflow-hidden ${className}`}
+      className={`rounded-xl bg-mm-sidebar-top border border-white/20 flex items-center justify-center shrink-0 relative overflow-hidden ${className}`}
     >
       <svg
         width={Math.round(size * 0.64)}
@@ -278,26 +278,26 @@ export function MicroMasterLogo({ size = 40, className = '' }) {
       >
         <path
           d="M12 2.25L20.25 7V17L12 21.75L3.75 17V7L12 2.25Z"
-          stroke="#CCFF00"
+          stroke="#FFFFFF"
           strokeWidth="1.85"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
         <path
           d="M12 21.75V12M12 12L20.25 7M12 12L3.75 7"
-          stroke="#CCFF00"
-          strokeWidth="1.6"
+          stroke="#FFFFFF"
+          strokeWidth="1.55"
           strokeLinecap="round"
           strokeLinejoin="round"
-          strokeOpacity="0.85"
+          strokeOpacity="0.82"
         />
         <path
           d="M7.8 4.65L16.1 9.4"
-          stroke="#38BDF8"
+          stroke="var(--mm-primary-light)"
           strokeWidth="1.5"
           strokeLinecap="round"
         />
-        <circle cx="12" cy="12" r="2.1" fill="#CCFF00" />
+        <circle cx="12" cy="12" r="2.2" fill="var(--mm-primary-light)" stroke="#FFFFFF" strokeWidth="1" />
       </svg>
     </div>
   );

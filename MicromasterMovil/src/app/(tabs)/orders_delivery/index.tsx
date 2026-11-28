@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { AppButton } from '@/components/AppButton';
 import { Card } from '@/components/Card';
 import { EmptyState } from '@/components/EmptyState';
+import { ExecutiveGradient } from '@/components/ExecutiveGradient';
 import { Screen } from '@/components/Screen';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { StatusPill } from '@/components/StatusPill';
@@ -48,41 +49,60 @@ export default function OrdersDeliveryScreen() {
 
   const fallbackToOffline = useCallback(async () => {
     const offlineOrders = await offlineService.getOrders();
-    const stops: RouteStop[] = offlineOrders.map((o) => ({
-      order_id: Number(o.id),
-      client_name: o.client_name,
-      destination: o.destination,
-      latitude: o.latitude ?? 6.2088,
-      longitude: o.longitude ?? -75.5658,
-      status: o.status,
-      payment_status: o.payment_status,
-      amount: o.amount ?? 0,
-    }));
+    if (offlineOrders.length === 0) {
+      setRoutes([]);
+      setSummary({});
+      setError(null);
+      return;
+    }
 
-    const deliveredCount = stops.filter((s) => s.status === 'delivered').length;
-    const progress = stops.length > 0 ? Math.round((deliveredCount / stops.length) * 100) : 0;
+    const grouped = new Map<number, typeof offlineOrders>();
+    offlineOrders.forEach((o) => {
+      const key = Number(o.route_id ?? o.route?.id ?? 0);
+      const list = grouped.get(key) ?? [];
+      list.push(o);
+      grouped.set(key, list);
+    });
 
-    const mockRoute: DeliveryRoute = {
-      id: 1,
-      route_code: 'RUTA-SUR-01',
-      destination: 'Zona Metropolitana Sur (Medellín)',
-      status: 'in_progress',
-      status_label: 'En Ruta',
-      scheduled_date: new Date().toISOString(),
-      distance_km: 18.4,
-      duration_min: 140,
-      progress,
-      stops_count: stops.length,
-      delivered_count: deliveredCount,
-      stops,
-      open_incidents: 0,
-    };
+    const builtRoutes: DeliveryRoute[] = Array.from(grouped.entries()).map(([routeId, list]) => {
+      const first = list[0];
+      const stops: RouteStop[] = list.map((o) => ({
+        order_id: Number(o.id),
+        client_name: o.client_name,
+        destination: o.destination,
+        latitude: o.latitude ?? null,
+        longitude: o.longitude ?? null,
+        status: o.status,
+        payment_status: o.payment_status,
+        amount: o.amount ?? 0,
+      }));
 
-    setRoutes([mockRoute]);
+      const deliveredCount = stops.filter((s) => s.status === 'delivered').length;
+      const progress = stops.length > 0 ? Math.round((deliveredCount / stops.length) * 100) : 0;
+      const zoneName = first?.route?.delivery_zone ?? first?.delivery_zone ?? 'Popayán';
+
+      return {
+        id: routeId || 1,
+        route_code: first?.route?.route_code ?? (routeId ? `RUTA-${routeId}` : 'RUTA-CACHÉ'),
+        delivery_zone: zoneName,
+        destination: first?.route?.destination ?? `Zona ${zoneName}`,
+        status: deliveredCount === stops.length ? 'completed' : 'in_progress',
+        status_label: deliveredCount === stops.length ? 'Completada' : 'En Ruta (Caché)',
+        scheduled_date: new Date().toISOString(),
+        progress,
+        stops_count: stops.length,
+        delivered_count: deliveredCount,
+        stops,
+        open_incidents: 0,
+      };
+    });
+
+    const completedCount = builtRoutes.filter((r) => r.status === 'completed').length;
+    setRoutes(builtRoutes);
     setSummary({
-      total: 1,
-      active: 1,
-      completed: deliveredCount === stops.length ? 1 : 0,
+      total: builtRoutes.length,
+      active: builtRoutes.length - completedCount,
+      completed: completedCount,
       open_incidents: 0,
     });
     setError(null);
@@ -244,7 +264,9 @@ export default function OrdersDeliveryScreen() {
                       styles.progressFill,
                       { width: `${Math.min(route.progress ?? 0, 100)}%` },
                     ]}
-                  />
+                  >
+                    <ExecutiveGradient variant="progress" />
+                  </View>
                 </View>
                 <Text style={styles.progressLabel}>
                   {route.delivered_count ?? 0}/{route.stops_count ?? stops.length} paradas ·{' '}
@@ -403,7 +425,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   metaChipDanger: {
-    borderColor: `${colors.danger}66`,
+    borderColor: colors.dangerBorder,
     backgroundColor: colors.dangerSoft,
     flexDirection: 'row',
     alignItems: 'center',
@@ -415,22 +437,26 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   metaTextDanger: {
-    color: colors.danger,
+    color: colors.dangerDark,
   },
   progressTrack: {
-    height: 8,
+    height: 10,
     borderRadius: radius.pill,
     backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
     borderRadius: radius.pill,
     backgroundColor: colors.primary,
+    overflow: 'hidden',
   },
   progressLabel: {
     color: colors.textMuted,
     fontSize: 12,
+    fontWeight: '600',
   },
   stopsBox: {
     gap: spacing.sm,
@@ -447,28 +473,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
     padding: spacing.sm + 2,
   },
   stopRowPressed: {
-    opacity: 0.8,
+    opacity: 0.9,
     borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
   },
   stopIndex: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: colors.primarySoft,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.primary,
     borderWidth: 1,
-    borderColor: `${colors.primary}66`,
+    borderColor: colors.primaryPressed,
+    borderBottomWidth: 2,
+    borderBottomColor: '#1E3A8A',
     alignItems: 'center',
     justifyContent: 'center',
   },
   stopIndexText: {
-    color: colors.primary,
+    color: colors.onPrimary,
     fontSize: 12,
     fontWeight: '800',
   },

@@ -42,7 +42,7 @@ const styles = StyleSheet.create({
     ...softShadow,
   },
   accent: {
-    borderColor: colors.primary,
+    borderColor: colors.primaryBorder,
     backgroundColor: colors.primarySoft,
   },
   header: {

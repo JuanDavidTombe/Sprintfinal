@@ -20,6 +20,40 @@ interface SignaturePadModalProps {
   onSave: (signatureData: string) => void;
 }
 
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function encodeBase64Utf8(input: string): string {
+  const bytes: number[] = [];
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code < 0x80) {
+      bytes.push(code);
+    } else if (code < 0x800) {
+      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    } else {
+      bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    }
+  }
+
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b1 = bytes[i] ?? 0;
+    const b2 = i + 1 < bytes.length ? bytes[i + 1] : undefined;
+    const b3 = i + 2 < bytes.length ? bytes[i + 2] : undefined;
+
+    const c1 = b1 >> 2;
+    const c2 = ((b1 & 0x03) << 4) | ((b2 ?? 0) >> 4);
+    const c3 = b2 === undefined ? 64 : (((b2 & 0x0f) << 2) | ((b3 ?? 0) >> 6));
+    const c4 = b3 === undefined ? 64 : (b3 & 0x3f);
+
+    out += BASE64_CHARS[c1];
+    out += BASE64_CHARS[c2];
+    out += c3 === 64 ? '=' : BASE64_CHARS[c3];
+    out += c4 === 64 ? '=' : BASE64_CHARS[c4];
+  }
+  return out;
+}
+
 export function SignaturePadModal({
   visible,
   clientName,
@@ -58,8 +92,22 @@ export function SignaturePadModal({
 
   const handleConfirm = () => {
     if (paths.length === 0) return;
-    const fullSvgString = paths.join(' ');
-    onSave(fullSvgString);
+
+    const pathElements = paths
+      .map(
+        (d) =>
+          `<path d="${d}" fill="none" stroke="#0F172A" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />`,
+      )
+      .join('');
+
+    const svgDocument =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="220" viewBox="0 0 360 220">` +
+      `<rect width="100%" height="100%" fill="#FFFFFF" />` +
+      pathElements +
+      `</svg>`;
+
+    const dataUri = `data:image/svg+xml;base64,${encodeBase64Utf8(svgDocument)}`;
+    onSave(dataUri);
     onClose();
   };
 
@@ -91,7 +139,7 @@ export function SignaturePadModal({
                   key={index}
                   d={d}
                   fill="none"
-                  stroke="#10B981"
+                  stroke="#0F294A"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth={3.5}
@@ -101,7 +149,7 @@ export function SignaturePadModal({
 
             {paths.length === 0 ? (
               <View pointerEvents="none" style={styles.placeholderBox}>
-                <Ionicons color="#475569" name="pencil-outline" size={32} />
+                <Ionicons color={colors.textMuted} name="pencil-outline" size={32} />
                 <Text style={styles.placeholderText}>
                   El cliente debe firmar aquí con el dedo
                 </Text>
@@ -125,7 +173,7 @@ export function SignaturePadModal({
               ]}
             >
               <Ionicons
-                color={paths.length === 0 ? colors.textMuted : colors.danger}
+                color={paths.length === 0 ? colors.textMuted : colors.dangerDark}
                 name="trash-outline"
                 size={18}
               />
@@ -171,11 +219,11 @@ export function SignaturePadModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'flex-end',
   },
   modalCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     padding: spacing.md,
@@ -204,10 +252,10 @@ const styles = StyleSheet.create({
   },
   canvasContainer: {
     height: 220,
-    backgroundColor: '#070C15',
+    backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: 2,
-    borderColor: '#334155',
+    borderColor: colors.primaryBorder,
     borderStyle: 'dashed',
     overflow: 'hidden',
     position: 'relative',
@@ -219,14 +267,14 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   placeholderText: {
-    color: '#64748B',
+    color: colors.textMuted,
     fontSize: 14,
     fontWeight: '600',
   },
   signatureLine: {
     width: 220,
     height: 1,
-    backgroundColor: '#334155',
+    backgroundColor: colors.borderStrong,
     marginTop: spacing.md,
   },
   signatureWatermark: {
@@ -237,11 +285,11 @@ const styles = StyleSheet.create({
   },
   signatureLineActive: {
     height: 1,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.border,
     marginBottom: 4,
   },
   signatureLineLabel: {
-    color: '#475569',
+    color: colors.textMuted,
     fontSize: 10,
     fontWeight: '700',
     textTransform: 'uppercase',
@@ -256,14 +304,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.xs,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerBorder,
     borderWidth: 1,
     paddingVertical: spacing.md,
     borderRadius: radius.md,
   },
   clearButtonText: {
-    color: colors.danger,
+    color: colors.dangerDark,
     fontSize: 14,
     fontWeight: '700',
   },
@@ -274,6 +322,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xs,
     backgroundColor: colors.primary,
+    borderTopWidth: 1,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
     paddingVertical: spacing.md,
     borderRadius: radius.md,
   },
@@ -283,10 +335,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   buttonDisabled: {
-    backgroundColor: '#1E293B',
-    borderColor: '#334155',
+    backgroundColor: colors.surfaceAlt,
+    borderColor: colors.border,
+    borderTopColor: colors.border,
+    borderBottomColor: colors.border,
+    borderBottomWidth: 1,
   },
   textDisabled: {
-    color: '#64748B',
+    color: colors.textMuted,
   },
 });

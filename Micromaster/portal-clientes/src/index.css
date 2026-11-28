@@ -1,0 +1,70 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #F4F1EA;
+    color: #172322;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+.header-petroleum {
+  background: linear-gradient(135deg, #042E2A 0%, #154341 55%, #3A5A5C 100%);
+}
+
+@layer utilities {
+  .num-clean {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .btn-press {
+    transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms ease-out, border-color 150ms ease-out;
+  }
+
+  .btn-press:active {
+    transform: scale(0.985);
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  #comprobante-b2b,
+  #comprobante-b2b * {
+    visibility: visible !important;
+  }
+
+  #comprobante-b2b {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 16px !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}

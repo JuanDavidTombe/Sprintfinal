@@ -72,7 +72,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs + 2,
   },
   label: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 13,
     fontWeight: '600',
     marginLeft: spacing.xs,
@@ -83,14 +83,15 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     minHeight: 54,
   },
   fieldFocused: {
     borderColor: colors.primary,
-    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1.5,
+    backgroundColor: colors.primarySoft,
   },
   fieldError: {
     borderColor: colors.danger,

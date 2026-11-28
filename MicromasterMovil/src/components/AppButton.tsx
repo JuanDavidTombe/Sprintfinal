@@ -10,7 +10,14 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { colors, radius, softShadow, spacing } from '@/constants/theme';
+import { ExecutiveGradient } from '@/components/ExecutiveGradient';
+import {
+  colors,
+  executiveShadow,
+  executiveShadowPressed,
+  radius,
+  spacing,
+} from '@/constants/theme';
 
 export type AppButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type AppIconName = ComponentProps<typeof Ionicons>['name'];
@@ -26,7 +33,7 @@ interface AppButtonProps extends Omit<PressableProps, 'style'> {
 
 const backgrounds: Record<AppButtonVariant, string> = {
   primary: colors.primary,
-  secondary: colors.surfaceAlt,
+  secondary: colors.surface,
   ghost: 'transparent',
   danger: colors.dangerSoft,
 };
@@ -35,14 +42,14 @@ const labels: Record<AppButtonVariant, string> = {
   primary: colors.onPrimary,
   secondary: colors.text,
   ghost: colors.primary,
-  danger: colors.danger,
+  danger: colors.dangerDark,
 };
 
 const borders: Record<AppButtonVariant, string> = {
-  primary: colors.primary,
-  secondary: colors.border,
+  primary: colors.primaryPressed,
+  secondary: colors.borderStrong,
   ghost: 'transparent',
-  danger: colors.danger,
+  danger: colors.dangerBorder,
 };
 
 export function AppButton({
@@ -64,18 +71,24 @@ export function AppButton({
       disabled={isDisabled}
       style={({ pressed }) => [
         styles.base,
-        variant !== 'ghost' && styles.shadow,
+        variant === 'primary'
+          ? pressed
+            ? styles.primaryPressed3d
+            : styles.primary3d
+          : styles.flat,
+        variant === 'secondary' && styles.secondary3d,
         {
           backgroundColor: backgrounds[variant],
           borderColor: borders[variant],
-          opacity: isDisabled ? 0.55 : pressed ? 0.85 : 1,
-          transform: [{ scale: pressed ? 0.985 : 1 }],
+          opacity: isDisabled ? 0.55 : pressed && variant !== 'primary' ? 0.88 : 1,
+          transform: pressed && !isDisabled ? [{ translateY: 2 }, { scale: 0.99 }] : [],
         },
         fullWidth && styles.fullWidth,
         style,
       ]}
       {...rest}
     >
+      {variant === 'primary' ? <ExecutiveGradient variant="bright" /> : null}
       {loading ? (
         <ActivityIndicator color={labels[variant]} size="small" />
       ) : (
@@ -99,10 +112,28 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm + 2,
     borderRadius: radius.md,
     borderWidth: 1,
+    overflow: 'hidden',
   },
-  shadow: {
-    ...softShadow,
-    shadowColor: colors.primary,
+  primary3d: {
+    ...executiveShadow,
+    borderTopWidth: 1,
+    borderTopColor: '#93C5FD',
+    borderBottomWidth: 3,
+    borderBottomColor: '#1E3A8A',
+  },
+  primaryPressed3d: {
+    ...executiveShadowPressed,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1E3A8A',
+  },
+  secondary3d: {
+    borderBottomWidth: 2,
+    borderBottomColor: colors.borderStrong,
+  },
+  flat: {
+    elevation: 0,
+    shadowOpacity: 0,
+    shadowRadius: 0,
   },
   fullWidth: {
     alignSelf: 'stretch',
