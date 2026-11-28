@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import UserProfileModal from './UserProfileModal';
+import AiCopilotDrawer from './AiCopilotDrawer';
 import AppIcon from './AppIcon';
 import {
   MIN_BRIGHTNESS,
@@ -39,6 +40,7 @@ const ROUTE_TITLES = {
 
 export default function Topbar({ user, onMenuToggle, onProfileUpdated }) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [brightness, setBrightness] = useState(getStoredBrightness);
   const location = useLocation();
   const roleLabel = user?.role_label || 'Usuario';
@@ -123,6 +125,17 @@ export default function Topbar({ user, onMenuToggle, onProfileUpdated }) {
 
           <button
             type="button"
+            onClick={() => setCopilotOpen(true)}
+            title="Abrir Copiloto Operativo Multi-Agente"
+            aria-label="Abrir Copiloto Operativo Multi-Agente"
+            className="btn-press flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 bg-plum-600 hover:bg-plum-700 text-white text-[11px] font-extrabold border border-plum-500/40 shrink-0"
+          >
+            <AppIcon name="sparkles" size={13} className="text-plum-100" />
+            <span className="hidden sm:inline">Copiloto IA</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setProfileOpen(true)}
             title="Ver mi perfil"
             aria-label="Abrir mi perfil de usuario"
@@ -148,6 +161,12 @@ export default function Topbar({ user, onMenuToggle, onProfileUpdated }) {
         onClose={() => setProfileOpen(false)}
         user={user}
         onProfileUpdated={(p) => onProfileUpdated && onProfileUpdated(p)}
+      />
+
+      <AiCopilotDrawer
+        isOpen={copilotOpen}
+        onClose={() => setCopilotOpen(false)}
+        user={user}
       />
     </>
   );

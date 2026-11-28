@@ -231,4 +231,8 @@ export const admin = {
   getAuditLogs: (params) => api.get('/admin/audit-logs', { params }),
 };
 
+export const aiCopilot = {
+  chat: (payload) => api.post('/ai/copilot', payload),
+};
+
 export default api;

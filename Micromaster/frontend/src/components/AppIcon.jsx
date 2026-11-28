@@ -202,6 +202,7 @@ const ICON_MAP = {
   'x-circle-fill': XCircle,
   'x-lg': X,
   'lightning-charge-fill': Zap,
+  sparkles: Sparkles,
 
   search: Search,
   'funnel-fill': Filter,

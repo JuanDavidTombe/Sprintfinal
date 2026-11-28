@@ -4961,3 +4961,43 @@ Stack trace:
 #18 D:/Sprint/Micromaster/backend/artisan(12): Illuminate/Foundation/Console/Kernel->handle(Object(Symfony/Component/Console/Input/ArgvInput), Object(Symfony/Component/Console/Output/ConsoleOutput))
 #19 {main}
 "} 
+[2026-11-27 22:23:29] local.ERROR: SQLSTATE[HY000] [2002] No se puede establecer una conexión ya que el equipo de destino denegó expresamente dicha conexión (Connection: mysql, SQL: select * from `ingredients` where `item_type` = finished_good and `ingredients`.`deleted_at` is null order by `sku` asc) {"exception":"[object] (Illuminate\\Database\\QueryException(code: 2002): SQLSTATE[HY000] [2002] No se puede establecer una conexión ya que el equipo de destino denegó expresamente dicha conexión (Connection: mysql, SQL: select * from `ingredients` where `item_type` = finished_good and `ingredients`.`deleted_at` is null order by `sku` asc) at D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php:829)
+[stacktrace]
+#0 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php(783): Illuminate/Database/Connection->runQueryCallback('select * from `...', Array, Object(Closure))
+#1 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php(414): Illuminate/Database/Connection->run('select * from `...', Array, Object(Closure))
+#2 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Query/Builder.php(2913): Illuminate/Database/Connection->select('select * from `...', Array, true)
+#3 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Query/Builder.php(2902): Illuminate/Database/Query/Builder->runSelect()
+#4 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Query/Builder.php(3456): Illuminate/Database/Query/Builder->Illuminate/Database/Query/{closure}()
+#5 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Query/Builder.php(2901): Illuminate/Database/Query/Builder->onceWithColumns(Array, Object(Closure))
+#6 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Eloquent/Builder.php(739): Illuminate/Database/Query/Builder->get(Array)
+#7 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Eloquent/Builder.php(723): Illuminate/Database/Eloquent/Builder->getModels(Array)
+#8 D:/Sprint/Micromaster/backend/app/Services/MicroMasterAgentService.php(221): Illuminate/Database/Eloquent/Builder->get()
+#9 D:/Sprint/Micromaster/backend/app/Services/MicroMasterAgentService.php(62): App/Services/MicroMasterAgentService->getAvailableEmbutidos()
+#10 Standard input code(8): App/Services/MicroMasterAgentService->handlePublicB2bChat('Cot/xC3/xADzame 15 kg...')
+#11 {main}
+
+[previous exception] [object] (PDOException(code: 2002): SQLSTATE[HY000] [2002] No se puede establecer una conexión ya que el equipo de destino denegó expresamente dicha conexión at D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connectors/Connector.php:65)
+[stacktrace]
+#0 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connectors/Connector.php(65): PDO->__construct('mysql:host=127....', 'root', Object(SensitiveParameterValue), Array)
+#1 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connectors/Connector.php(44): Illuminate/Database/Connectors/Connector->createPdoConnection('mysql:host=127....', 'root', '', Array)
+#2 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connectors/MySqlConnector.php(24): Illuminate/Database/Connectors/Connector->createConnection('mysql:host=127....', Array, Array)
+#3 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connectors/ConnectionFactory.php(184): Illuminate/Database/Connectors/MySqlConnector->connect(Array)
+#4 [internal function]: Illuminate/Database/Connectors/ConnectionFactory->Illuminate/Database/Connectors/{closure}()
+#5 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php(1339): call_user_func(Object(Closure))
+#6 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php(1375): Illuminate/Database/Connection->getPdo()
+#7 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php(528): Illuminate/Database/Connection->getReadPdo()
+#8 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php(423): Illuminate/Database/Connection->getPdoForSelect(true)
+#9 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php(816): Illuminate/Database/Connection->Illuminate/Database/{closure}('select * from `...', Array)
+#10 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php(783): Illuminate/Database/Connection->runQueryCallback('select * from `...', Array, Object(Closure))
+#11 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Connection.php(414): Illuminate/Database/Connection->run('select * from `...', Array, Object(Closure))
+#12 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Query/Builder.php(2913): Illuminate/Database/Connection->select('select * from `...', Array, true)
+#13 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Query/Builder.php(2902): Illuminate/Database/Query/Builder->runSelect()
+#14 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Query/Builder.php(3456): Illuminate/Database/Query/Builder->Illuminate/Database/Query/{closure}()
+#15 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Query/Builder.php(2901): Illuminate/Database/Query/Builder->onceWithColumns(Array, Object(Closure))
+#16 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Eloquent/Builder.php(739): Illuminate/Database/Query/Builder->get(Array)
+#17 D:/Sprint/Micromaster/backend/vendor/laravel/framework/src/Illuminate/Database/Eloquent/Builder.php(723): Illuminate/Database/Eloquent/Builder->getModels(Array)
+#18 D:/Sprint/Micromaster/backend/app/Services/MicroMasterAgentService.php(221): Illuminate/Database/Eloquent/Builder->get()
+#19 D:/Sprint/Micromaster/backend/app/Services/MicroMasterAgentService.php(62): App/Services/MicroMasterAgentService->getAvailableEmbutidos()
+#20 Standard input code(8): App/Services/MicroMasterAgentService->handlePublicB2bChat('Cot/xC3/xADzame 15 kg...')
+#21 {main}
+"} 

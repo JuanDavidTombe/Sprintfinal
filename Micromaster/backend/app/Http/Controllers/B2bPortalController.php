@@ -410,6 +410,16 @@ class B2bPortalController extends Controller
 
     private function resolveCategory(Ingredient $item): string
     {
+        return self::resolveCategoryForIngredient($item);
+    }
+
+    private function resolveUnitPrice(Ingredient $item): float
+    {
+        return self::resolveUnitPriceForIngredient($item);
+    }
+
+    public static function resolveCategoryForIngredient(Ingredient $item): string
+    {
         if (in_array($item->sku, ['PT-SAL-CER', 'PT-JAM-001'], true)) {
             return 'Cocidos y Tajables';
         }
@@ -422,7 +432,7 @@ class B2bPortalController extends Controller
         return 'Parrilla y Ahumados';
     }
 
-    private function resolveUnitPrice(Ingredient $item): float
+    public static function resolveUnitPriceForIngredient(Ingredient $item): float
     {
         if (isset(self::COMMERCIAL_PRICES[$item->sku])) {
             return self::COMMERCIAL_PRICES[$item->sku];

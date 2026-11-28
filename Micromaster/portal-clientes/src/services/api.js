@@ -13,6 +13,7 @@ export const b2bPortal = {
   getCatalog: () => api.get('/b2b/catalog'),
   lookupClient: (identifier) => api.get('/b2b/client', { params: { identifier } }),
   createOrder: (payload) => api.post('/b2b/orders', payload),
+  assistantChat: (payload) => api.post('/b2b/assistant', payload),
 };
 
 export default api;

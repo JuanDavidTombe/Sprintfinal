@@ -4,6 +4,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\AdminController;
+use App\Http\Controllers\AiAgentController;
 use App\Http\Controllers\B2bPortalController;
 use App\Http\Controllers\CashClosureController;
 use App\Http\Controllers\ClientController;
@@ -36,6 +37,14 @@ Route::prefix('b2b')->middleware('throttle:60,1')->group(function () {
     Route::get('/client', [B2bPortalController::class, 'lookupClient'])->name('api.v1.b2b.client');
     Route::post('/orders', [B2bPortalController::class, 'storeOrder'])->name('api.v1.b2b.orders.store');
 });
+
+Route::post('/b2b/assistant', [AiAgentController::class, 'publicB2bChat'])
+    ->middleware('throttle:40,1')
+    ->name('api.v1.b2b.assistant');
+
+Route::post('/ai/copilot', [AiAgentController::class, 'internalCopilotChat'])
+    ->middleware(['auth:sanctum', 'throttle:40,1'])
+    ->name('api.v1.ai.copilot');
 
 Route::middleware(['auth:sanctum', 'write.guard'])->group(function () {
 

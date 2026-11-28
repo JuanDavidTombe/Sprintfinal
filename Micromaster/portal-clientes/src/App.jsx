@@ -3,6 +3,7 @@ import HeaderBar from './components/HeaderBar';
 import CatalogSection from './components/CatalogSection';
 import OrderSummaryPanel from './components/OrderSummaryPanel';
 import ReceiptModal from './components/ReceiptModal';
+import B2bAssistantDrawer from './components/B2bAssistantDrawer';
 import { b2bPortal } from './services/api';
 import { ZONES, generateIdempotencyKey } from './utils/format';
 
@@ -230,6 +231,67 @@ export default function App() {
     loadCatalog();
   };
 
+  const handleApplyOrderDraft = (payload) => {
+    const draftItems = Array.isArray(payload?.items) ? payload.items : [];
+    if (draftItems.length === 0) return;
+
+    const byId = products.reduce((acc, p) => {
+      acc[p.id] = p;
+      return acc;
+    }, {});
+
+    setCartItems((prev) => {
+      const next = [...prev];
+      for (const draft of draftItems) {
+        const product = byId[draft.ingredient_id] || {
+          id: draft.ingredient_id,
+          sku: draft.sku,
+          name: draft.name,
+          category: draft.category,
+          unit: draft.unit,
+          measurement_mode: draft.measurement_mode,
+          unit_price: draft.unit_price,
+          available_stock: draft.available_stock,
+        };
+        const maxAvail = Number(product.available_stock || draft.available_stock || 0);
+        if (maxAvail <= 0) continue;
+
+        const qty = Math.min(Number(draft.quantity || 0), maxAvail);
+        if (qty <= 0) continue;
+
+        const existingIdx = next.findIndex((item) => item.product.id === product.id);
+        if (existingIdx === -1) {
+          next.push({ product, quantity: Math.round(qty * 10000) / 10000 });
+        } else {
+          next[existingIdx] = {
+            product,
+            quantity: Math.min(
+              Math.round((Number(next[existingIdx].quantity) + qty) * 10000) / 10000,
+              maxAvail
+            ),
+          };
+        }
+      }
+      return next;
+    });
+
+    if (payload.client && !foundClient) {
+      setFoundClient(payload.client);
+      setLookupInput(payload.client.tax_id || payload.client.phone_whatsapp || '');
+      setLookupMessage('');
+      setForm((prev) => ({
+        ...prev,
+        business_name: payload.client.business_name || '',
+        tax_id: payload.client.tax_id || '',
+        phone_whatsapp: payload.client.phone_whatsapp || '',
+        delivery_zone: payload.client.delivery_zone || 'Centro',
+        destination: payload.client.address || '',
+      }));
+    }
+
+    setSubmitError('');
+  };
+
   const handleOpenOrder = () => {
     if (window.innerWidth < 1024) {
       setMobileOrderOpen(true);
@@ -311,6 +373,12 @@ export default function App() {
       )}
 
       <ReceiptModal receipt={receipt} company={company} onNewOrder={handleNewOrder} />
+
+      <B2bAssistantDrawer
+        clientIdentifier={lookupInput}
+        foundClient={foundClient}
+        onApplyOrderDraft={handleApplyOrderDraft}
+      />
 
       <footer className="border-t border-borderWarm bg-surface py-3 px-4 text-center text-[11px] text-ink-500 no-print">
         MicroMaster · Portal de Pedidos Mayoristas B2B · Popayán, Cauca · Trazabilidad INVIMA & Lotes FEFO
