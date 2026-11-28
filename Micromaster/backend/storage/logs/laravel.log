@@ -5001,3 +5001,8 @@ Stack trace:
 #20 Standard input code(8): App/Services/MicroMasterAgentService->handlePublicB2bChat('Cot/xC3/xADzame 15 kg...')
 #21 {main}
 "} 
+[2026-11-28 09:13:29] local.ERROR: Undefined constant "STDERR" {"exception":"[object] (Error(code: 0): Undefined constant \"STDERR\" at Standard input code:8)
+[stacktrace]
+#0 Standard input code(47): mustTrue(false, 'report logistic...')
+#1 {main}
+"} 

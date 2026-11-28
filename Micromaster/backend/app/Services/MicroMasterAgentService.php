@@ -7,10 +7,13 @@ use App\Models\Batch;
 use App\Models\CashClosure;
 use App\Models\Client;
 use App\Models\DeliveryIncident;
+use App\Models\DeliveryReturn;
 use App\Models\FloorWaste;
 use App\Models\Ingredient;
+use App\Models\InventoryMovement;
 use App\Models\Order;
 use App\Models\ProductionOrder;
+use App\Models\PurchaseOrder;
 use App\Models\Recipe;
 use App\Models\Route;
 use App\Models\User;
@@ -174,6 +177,9 @@ class MicroMasterAgentService
         }
 
         $result = match ($intent) {
+            'money_leakage' => $this->runMoneyAndLeakageAgent($user),
+            'critical_map' => $this->runCriticalPointsMapAgent($user),
+            'executive_report' => $this->runExecutiveReportAgent($user, $message),
             'fefo_risk' => $this->runFefoRiskAgent($message),
             'production_scale' => $this->runProductionScaleAgent($message),
             'waste_report' => $this->runWasteReportAgent(),
@@ -185,13 +191,23 @@ class MicroMasterAgentService
             default => $this->runExecutiveOverviewAgent($user),
         };
 
+        $insights = $result['insights'] ?? [];
+        if (! empty($insights['table']) && empty($insights['downloadable_report'])) {
+            $insights['downloadable_report'] = $this->buildDownloadableReportPayload(
+                $result['sub_agent_id'] ?? 'reporte',
+                $insights['table']['title'] ?? 'Reporte MicroMaster',
+                $insights['table']['headers'] ?? [],
+                $insights['table']['rows'] ?? []
+            );
+        }
+
         [$reply, $provider] = $this->maybeRefineReplyWithLlm(
             $result['agent'],
             $message,
             [
                 'sub_agent' => $result['agent'],
                 'role' => $role,
-                'insights' => $result['insights'],
+                'insights' => $insights,
                 'proposed_action' => $result['proposed_action'] ?? null,
             ],
             $result['fallback_reply'],
@@ -203,9 +219,164 @@ class MicroMasterAgentService
             'sub_agent_id' => $result['sub_agent_id'],
             'provider' => $provider,
             'reply' => $reply,
-            'insights' => $result['insights'],
+            'insights' => $insights,
             'proposed_action' => $result['proposed_action'] ?? null,
             'role_scope' => $roleScope,
+        ];
+    }
+
+    /**
+     * Lectura automática al abrir el Copiloto Operativo ("Estado de Planta y Dinero"),
+     * cruzando MySQL en tiempo real y filtrada estrictamente según el rol RBAC del usuario.
+     */
+    public function buildAutomaticBriefing(User $user): array
+    {
+        $role = (string) $user->role;
+        $roleScope = $this->describeRoleScope($role);
+
+        $money = $this->computeMoneyMetrics();
+        $critical = $this->getPlantCriticalPointsMap($user);
+        $stock = $money['_stock'];
+        $fefo = $money['_fefo'];
+        $routes = $money['_routes'];
+
+        $inflow = [
+            'title' => 'Entradas & Por Cobrar',
+            'total_label' => 'Ventas B2B confirmadas',
+            'total' => $money['confirmed_sales'],
+            'items' => [
+                ['label' => 'Ventas B2B entregadas/pagadas', 'amount' => $money['confirmed_sales']],
+                ['label' => 'Efectivo en calle por arquear', 'amount' => $money['pending_cash_total']],
+                ['label' => 'Transfer/QR por conciliar', 'amount' => $money['unreconciled_transfers_amount']],
+                ['label' => 'Cartera crédito abierta', 'amount' => $money['open_credit_receivables']],
+            ],
+        ];
+
+        $committed = [
+            'title' => 'Comprometido & Invertido',
+            'total_label' => 'Capital operativo activo',
+            'total' => $money['committed_total'],
+            'items' => [
+                ['label' => 'Inventario apto en cava/bodega', 'amount' => $money['apt_inventory_value']],
+                ['label' => 'Compras pendientes (' . $money['pending_po_count'] . ' OC)', 'amount' => $money['pending_purchases_value']],
+                ['label' => 'Producción WIP en curso (' . $money['wip_orders_count'] . ')', 'amount' => $money['wip_production_value']],
+            ],
+        ];
+
+        $leakages = [
+            'title' => 'Fugas & Pérdidas Operativas',
+            'total_label' => 'Fuga acumulada detectada',
+            'total' => $money['leakages_total'],
+            'items' => [
+                ['label' => 'Mermas en piso / planta', 'amount' => $money['floor_waste_cost']],
+                ['label' => 'Sobrecosto / merma en tandas', 'amount' => $money['production_variance_cost']],
+                ['label' => 'Vencidos y cuarentena', 'amount' => $money['quarantine_expired_value']],
+                ['label' => 'Devoluciones en entrega', 'amount' => $money['returns_refund_cost']],
+                ['label' => 'Otras bajas Kardex (merma)', 'amount' => $money['other_kardex_waste_cost']],
+            ],
+        ];
+
+        if ($role === User::ROLE_SUPERVISOR_LOGISTICO) {
+            $moneyOverview = [
+                'visible' => true,
+                'scope_label' => 'Enfoque Logística y Recaudo',
+                'pillars' => [
+                    [
+                        'title' => 'Recaudo en Calle & Cartera',
+                        'total_label' => 'Pendiente por liquidar/conciliar',
+                        'total' => round($money['pending_cash_total'] + $money['unreconciled_transfers_amount'] + $money['open_credit_receivables'], 2),
+                        'items' => [
+                            ['label' => 'Efectivo en calle por arquear', 'amount' => $money['pending_cash_total']],
+                            ['label' => 'QR / Transf. sin conciliar', 'amount' => $money['unreconciled_transfers_amount']],
+                            ['label' => 'Cartera crédito abierta', 'amount' => $money['open_credit_receivables']],
+                        ],
+                    ],
+                    [
+                        'title' => 'Mercancía en Despacho B2B',
+                        'total_label' => 'Pedidos pendientes o en ruta',
+                        'total' => $money['active_orders_value'],
+                        'items' => [
+                            ['label' => 'Valor pedidos activos/en tránsito', 'amount' => $money['active_orders_value']],
+                            ['label' => 'Inventario apto para despacho', 'amount' => $money['apt_inventory_value']],
+                        ],
+                    ],
+                    [
+                        'title' => 'Novedades & Devoluciones',
+                        'total_label' => 'Impacto devoluciones/caducidad',
+                        'total' => round($money['returns_refund_cost'] + $money['quarantine_expired_value'], 2),
+                        'items' => [
+                            ['label' => 'Devoluciones en entrega', 'amount' => $money['returns_refund_cost']],
+                            ['label' => 'Lotes bloqueados/vencidos', 'amount' => $money['quarantine_expired_value']],
+                        ],
+                    ],
+                ],
+            ];
+        } elseif ($role === User::ROLE_SUPERVISOR_PRODUCCION) {
+            $moneyOverview = [
+                'visible' => true,
+                'scope_label' => 'Enfoque Planta, FEFO y Mermas',
+                'pillars' => [
+                    [
+                        'title' => 'Producción en Curso (WIP)',
+                        'total_label' => 'Costo tandas activas',
+                        'total' => $money['wip_production_value'],
+                        'items' => [
+                            ['label' => 'Tandas WIP activas (' . $money['wip_orders_count'] . ')', 'amount' => $money['wip_production_value']],
+                            ['label' => 'Compras de insumos pendientes', 'amount' => $money['pending_purchases_value']],
+                        ],
+                    ],
+                    [
+                        'title' => 'Bodega & Capital Expuesto',
+                        'total_label' => 'Inventario apto en planta',
+                        'total' => $money['apt_inventory_value'],
+                        'items' => [
+                            ['label' => 'Stock apto en cava/bodega', 'amount' => $money['apt_inventory_value']],
+                            ['label' => 'Capital en riesgo FEFO (≤7d/cuar.)', 'amount' => $fefo['value_at_risk']],
+                        ],
+                    ],
+                    [
+                        'title' => 'Fugas de Planta & Cuarentena',
+                        'total_label' => 'Pérdida operativa de planta',
+                        'total' => round($money['floor_waste_cost'] + $money['production_variance_cost'] + $money['quarantine_expired_value'] + $money['other_kardex_waste_cost'], 2),
+                        'items' => [
+                            ['label' => 'Mermas en piso', 'amount' => $money['floor_waste_cost']],
+                            ['label' => 'Sobrecosto en tandas WIP', 'amount' => $money['production_variance_cost']],
+                            ['label' => 'Lotes vencidos/cuarentena', 'amount' => $money['quarantine_expired_value']],
+                            ['label' => 'Otras bajas Kardex', 'amount' => $money['other_kardex_waste_cost']],
+                        ],
+                    ],
+                ],
+            ];
+        } else {
+            $moneyOverview = [
+                'visible' => true,
+                'scope_label' => $role === User::ROLE_CONTADOR ? 'Auditoría Financiera & Fugas' : 'Radiografía Global de Planta',
+                'pillars' => [$inflow, $committed, $leakages],
+            ];
+        }
+
+        $criticalCount = count($critical['items']);
+        $highHeadline = $criticalCount > 0
+            ? "Detecté {$criticalCount} frente(s) prioritario(s) en planta y flujo de caja (encabezado por: {$critical['items'][0]['title']})."
+            : 'Operación estable: sin alertas sanitarias FEFO, quiebres de stock ni S.O.S. abiertos en este momento.';
+
+        $summary = in_array($role, [User::ROLE_ADMINISTRADOR, User::ROLE_CONTADOR], true)
+            ? "Estado en tiempo real Popayán: {$this->formatCop($money['confirmed_sales'])} en ventas B2B confirmadas, {$this->formatCop($money['committed_total'])} comprometidos en bodega/compras/WIP y {$this->formatCop($money['leakages_total'])} en fugas acumuladas. {$highHeadline}"
+            : ($role === User::ROLE_SUPERVISOR_LOGISTICO
+                ? "Resumen logístico en tiempo real: {$routes['active_routes_count']} ruta(s) en curso, {$routes['unassigned_pending_orders']} pedido(s) por asignar y {$this->formatCop($money['pending_cash_total'])} en efectivo por arquear. {$highHeadline}"
+                : "Resumen de planta en tiempo real: {$stock['low_stock_count']} insumo(s) bajo mínimo, {$fefo['total_batches']} lote(s) en alerta FEFO ({$this->formatCop($fefo['value_at_risk'])}) y {$money['wip_orders_count']} tanda(s) WIP activa(s). {$highHeadline}");
+
+        return [
+            'agent' => 'Centro de Mando Integral',
+            'sub_agent_id' => 'centro_mando',
+            'provider' => 'deterministic_nlu',
+            'generated_at' => now()->format('Y-m-d H:i'),
+            'role_label' => $user->role_label,
+            'role_scope' => $roleScope,
+            'summary' => $summary,
+            'money_overview' => $moneyOverview,
+            'critical_points' => $critical['items'],
+            'links' => $this->defaultLinksForRole($role),
         ];
     }
 
@@ -1234,7 +1405,7 @@ class MicroMasterAgentService
         $fallbackReply = "Resumen financiero en calle: {$this->formatCop($cash['pending_cash_total'])} en efectivo pendiente de arqueo distribuido en {$cash['pending_groups_count']} turno(s)/ruta(s), más {$cash['unreconciled_transfers_count']} pago(s) por transferencia o QR sin conciliar ({$this->formatCop($cash['unreconciled_transfers_amount'])}). En operación hay {$routes['active_routes_count']} ruta(s) en curso y {$routes['pending_routes_count']} pendiente(s).";
 
         return [
-            'agent' => 'Finanzas & Caja',
+            'agent' => 'Finanzas & Flujo de Caja',
             'sub_agent_id' => 'finanzas_caja',
             'fallback_reply' => $fallbackReply,
             'proposed_action' => null,
@@ -1335,46 +1506,665 @@ class MicroMasterAgentService
         ];
     }
 
+    // =========================================================================
+    // SUB-AGENTE 4: Centro de Mando Integral, Dinero & Reportes Ejecutivos
+    // =========================================================================
+
+    private function computeMoneyMetrics(): array
+    {
+        $stock = $this->getStockSummary();
+        $fefo = $this->getFefoRiskList(7);
+        $cash = $this->getCashAndBankSummary();
+        $routes = $this->getRoutesAndDeliveriesSummary();
+
+        $confirmedSales = round((float) Order::where('status', '!=', 'cancelled')
+            ->where(function ($q) {
+                $q->where('status', 'delivered')
+                    ->orWhereIn('payment_status', ['confirmed', 'completed', 'paid']);
+            })
+            ->sum('amount'), 2);
+
+        $openCreditReceivables = round((float) Order::where('status', '!=', 'cancelled')
+            ->where('payment_method', 'credit')
+            ->whereIn('payment_status', ['pending', 'partial'])
+            ->sum('amount'), 2);
+
+        $activeOrdersValue = round((float) Order::whereIn('status', ['pending', 'in_transit'])->sum('amount'), 2);
+
+        $pendingPOs = PurchaseOrder::with('items.ingredient')
+            ->whereIn('status', ['pending', 'partial'])
+            ->get();
+        $pendingPurchasesValue = 0.0;
+        foreach ($pendingPOs as $po) {
+            foreach ($po->items as $item) {
+                $qty = (float) ($item->expected_quantity ?? 0);
+                $cost = (float) ($item->ingredient?->cost_per_unit ?? 0);
+                $pendingPurchasesValue += round($qty * $cost, 2);
+            }
+        }
+        $pendingPurchasesValue = round($pendingPurchasesValue, 2);
+
+        $wipOrders = ProductionOrder::whereIn('status', ['pending', 'in_progress'])->get();
+        $wipProductionValue = round((float) $wipOrders->sum(fn (ProductionOrder $po) =>
+            (float) $po->real_cost > 0 ? (float) $po->real_cost : (float) $po->theoretical_cost
+        ), 2);
+
+        $completedOrders = ProductionOrder::where('status', 'completed')->get();
+        $productionVarianceCost = round((float) $completedOrders->sum(fn (ProductionOrder $po) =>
+            max(0.0, (float) $po->real_cost - (float) $po->theoretical_cost)
+        ), 2);
+
+        $floorWasteCost = round((float) FloorWaste::sum('total_cost'), 2);
+        $otherKardexWasteCost = round((float) InventoryMovement::where('type', 'waste')
+            ->where(function ($q) {
+                $q->whereNull('reference_type')->orWhere('reference_type', '!=', 'FloorWaste');
+            })
+            ->sum('total_cost'), 2);
+        $returnsRefundCost = round((float) DeliveryReturn::sum('refund_amount'), 2);
+        $quarantineExpiredValue = round((float) ($stock['quarantine_value'] + $stock['expired_value']), 2);
+
+        $aptInventoryValue = round((float) $stock['apt_value'], 2);
+        $committedTotal = round($aptInventoryValue + $pendingPurchasesValue + $wipProductionValue, 2);
+        $leakagesTotal = round(
+            $floorWasteCost + $otherKardexWasteCost + $productionVarianceCost + $quarantineExpiredValue + $returnsRefundCost,
+            2
+        );
+        $pendingCollectionTotal = round(
+            $cash['pending_cash_total'] + $cash['unreconciled_transfers_amount'] + $openCreditReceivables,
+            2
+        );
+
+        return [
+            'confirmed_sales' => $confirmedSales,
+            'pending_cash_total' => $cash['pending_cash_total'],
+            'unreconciled_transfers_amount' => $cash['unreconciled_transfers_amount'],
+            'open_credit_receivables' => $openCreditReceivables,
+            'pending_collection_total' => $pendingCollectionTotal,
+            'active_orders_value' => $activeOrdersValue,
+            'apt_inventory_value' => $aptInventoryValue,
+            'pending_po_count' => $pendingPOs->count(),
+            'pending_purchases_value' => $pendingPurchasesValue,
+            'wip_orders_count' => $wipOrders->count(),
+            'wip_production_value' => $wipProductionValue,
+            'committed_total' => $committedTotal,
+            'floor_waste_cost' => $floorWasteCost,
+            'other_kardex_waste_cost' => $otherKardexWasteCost,
+            'production_variance_cost' => $productionVarianceCost,
+            'quarantine_expired_value' => $quarantineExpiredValue,
+            'returns_refund_cost' => $returnsRefundCost,
+            'leakages_total' => $leakagesTotal,
+            '_stock' => $stock,
+            '_fefo' => $fefo,
+            '_cash' => $cash,
+            '_routes' => $routes,
+        ];
+    }
+
+    public function getMoneyAndLeakageReport(User $user): array
+    {
+        $m = $this->computeMoneyMetrics();
+        $totalTrackedCapital = max(1.0, $m['confirmed_sales'] + $m['committed_total'] + $m['leakages_total']);
+        $leakageBase = max(1.0, $m['leakages_total']);
+        $leakageVsSalesPct = $m['confirmed_sales'] > 0
+            ? round(($m['leakages_total'] / $m['confirmed_sales']) * 100, 1)
+            : 0.0;
+
+        $pct = fn (float $part, float $base): string => $base > 0
+            ? number_format(round(($part / $base) * 100, 1), 1, ',', '.') . '%'
+            : '0,0%';
+
+        $rows = [
+            ['Ventas B2B confirmadas / entregadas', 'Entradas', 'Pedidos entregados o pagados en portal/planta', $this->formatCop($m['confirmed_sales']), $pct($m['confirmed_sales'], $totalTrackedCapital) . ' cap.'],
+            ['Efectivo en calle por arquear', 'Por Cobrar', "{$m['_cash']['pending_groups_count']} turno(s) de ruta sin cierre", $this->formatCop($m['pending_cash_total']), $pct($m['pending_cash_total'], max(1.0, $m['confirmed_sales'])) . ' s/ventas'],
+            ['QR / Transferencias por conciliar', 'Por Cobrar', "{$m['_cash']['unreconciled_transfers_count']} comprobante(s) pendiente(s)", $this->formatCop($m['unreconciled_transfers_amount']), $pct($m['unreconciled_transfers_amount'], max(1.0, $m['confirmed_sales'])) . ' s/ventas'],
+            ['Cartera crédito B2B abierta', 'Por Cobrar', 'Pedidos a crédito pendientes o parciales', $this->formatCop($m['open_credit_receivables']), $pct($m['open_credit_receivables'], max(1.0, $m['confirmed_sales'])) . ' s/ventas'],
+            ['Inventario apto en cava y bodega', 'Invertido', "{$m['_stock']['active_batches_count']} lote(s) activos disponibles", $this->formatCop($m['apt_inventory_value']), $pct($m['apt_inventory_value'], max(1.0, $m['committed_total'])) . ' inv.'],
+            ['Órdenes de compra pendientes', 'Comprometido', "{$m['pending_po_count']} OC pendiente(s) o parciales", $this->formatCop($m['pending_purchases_value']), $pct($m['pending_purchases_value'], max(1.0, $m['committed_total'])) . ' inv.'],
+            ['Producción en curso (WIP)', 'Comprometido', "{$m['wip_orders_count']} tanda(s) en proceso/pendiente", $this->formatCop($m['wip_production_value']), $pct($m['wip_production_value'], max(1.0, $m['committed_total'])) . ' inv.'],
+            ['Mermas registradas en piso', 'Fuga', 'Desperdicios directos en planta (FloorWaste)', $this->formatCop($m['floor_waste_cost']), $pct($m['floor_waste_cost'], $leakageBase) . ' fugas'],
+            ['Sobrecosto / merma en tandas WIP', 'Fuga', 'Desviación costo real vs teórico terminado', $this->formatCop($m['production_variance_cost']), $pct($m['production_variance_cost'], $leakageBase) . ' fugas'],
+            ['Lotes vencidos y en cuarentena', 'Fuga', "{$m['_fefo']['expired_count']} vencido(s) · {$m['_fefo']['quarantined_count']} cuarentena", $this->formatCop($m['quarantine_expired_value']), $pct($m['quarantine_expired_value'], $leakageBase) . ' fugas'],
+            ['Devoluciones en entrega', 'Fuga', 'Reintegros y mercancía devuelta en ruta', $this->formatCop($m['returns_refund_cost']), $pct($m['returns_refund_cost'], $leakageBase) . ' fugas'],
+            ['Otras bajas Kardex por merma', 'Fuga', 'Salidas de ajuste/merma no duplicadas en piso', $this->formatCop($m['other_kardex_waste_cost']), $pct($m['other_kardex_waste_cost'], $leakageBase) . ' fugas'],
+        ];
+
+        $topLeakName = 'Sin fugas significativas';
+        $topLeakVal = 0.0;
+        foreach ([
+            'Mermas en piso' => $m['floor_waste_cost'],
+            'Sobrecosto en tandas WIP' => $m['production_variance_cost'],
+            'Lotes vencidos y en cuarentena' => $m['quarantine_expired_value'],
+            'Devoluciones en entrega' => $m['returns_refund_cost'],
+            'Otras bajas Kardex' => $m['other_kardex_waste_cost'],
+        ] as $name => $val) {
+            if ($val > $topLeakVal) {
+                $topLeakVal = $val;
+                $topLeakName = $name;
+            }
+        }
+
+        return [
+            'metrics' => $m,
+            'leakage_vs_sales_pct' => $leakageVsSalesPct,
+            'top_leak_name' => $topLeakName,
+            'top_leak_value' => $topLeakVal,
+            'rows' => $rows,
+        ];
+    }
+
+    public function getPlantCriticalPointsMap(User $user): array
+    {
+        $role = (string) $user->role;
+        $m = $this->computeMoneyMetrics();
+        $stock = $m['_stock'];
+        $fefo = $m['_fefo'];
+        $routes = $m['_routes'];
+        $cash = $m['_cash'];
+
+        $canLogistics = in_array($role, [User::ROLE_ADMINISTRADOR, User::ROLE_SUPERVISOR_LOGISTICO, User::ROLE_CONTADOR], true);
+        $canIncidents = in_array($role, [User::ROLE_ADMINISTRADOR, User::ROLE_SUPERVISOR_LOGISTICO], true);
+        $canLeakage = in_array($role, [User::ROLE_ADMINISTRADOR, User::ROLE_CONTADOR, User::ROLE_SUPERVISOR_PRODUCCION], true);
+
+        $items = [];
+
+        if ($canIncidents && $routes['sos_alerts_count'] > 0) {
+            $firstSos = collect($routes['open_incidents'])->first();
+            $items[] = [
+                'id' => 'sos_alerts',
+                'priority' => 1,
+                'severity' => 'critical',
+                'severity_label' => 'Crítico',
+                'category' => 'Rutas / S.O.S.',
+                'title' => "{$routes['sos_alerts_count']} alerta(s) S.O.S. abierta(s) en ruta",
+                'detail' => $firstSos ? "Ruta {$firstSos['route_code']} · {$firstSos['driver_name']}: {$firstSos['description']}" : 'Atención inmediata requerida por torre de control logística.',
+                'impact' => "{$routes['sos_alerts_count']} S.O.S.",
+                'action_label' => 'Atender S.O.S.',
+                'to' => '/delivery/incidencias',
+            ];
+        }
+
+        $sanitaryBlockedCount = $fefo['expired_count'] + $fefo['quarantined_count'];
+        if ($sanitaryBlockedCount > 0) {
+            $items[] = [
+                'id' => 'fefo_blocked',
+                'priority' => 2,
+                'severity' => 'critical',
+                'severity_label' => 'Crítico',
+                'category' => 'Caducidad FEFO',
+                'title' => "{$sanitaryBlockedCount} lote(s) vencido(s) o en cuarentena",
+                'detail' => "Capital retenido/perdido de {$this->formatCop($m['quarantine_expired_value'])} ({$fefo['expired_count']} vencido(s), {$fefo['quarantined_count']} en cuarentena).",
+                'impact' => $this->formatCop($m['quarantine_expired_value']),
+                'action_label' => 'Revisar cuarentena',
+                'to' => '/stock/alertas',
+            ];
+        }
+
+        if ($fefo['expiring_soon_count'] > 0) {
+            $nextBatch = collect($fefo['batches'])->first(fn ($b) => ! $b['is_quarantined'] && $b['days_left'] >= 0);
+            $nextTxt = $nextBatch ? " Próximo: {$nextBatch['ingredient_name']} ({$nextBatch['batch_code']}, {$nextBatch['days_left']}d)." : '';
+            $items[] = [
+                'id' => 'fefo_soon',
+                'priority' => 3,
+                'severity' => 'high',
+                'severity_label' => 'Alta',
+                'category' => 'Rotación FEFO (≤7d)',
+                'title' => "{$fefo['expiring_soon_count']} lote(s) próximo(s) a vencer en ≤ 7 días",
+                'detail' => "Valor expuesto total {$this->formatCop($fefo['value_at_risk'])}.{$nextTxt}",
+                'impact' => "{$fefo['expiring_soon_count']} lote(s)",
+                'action_label' => 'Priorizar salida',
+                'to' => '/stock/alertas',
+            ];
+        }
+
+        if ($stock['low_stock_count'] > 0) {
+            $topLow = collect($stock['low_stock_items'])->take(3)->map(fn ($i) => $i['name'])->implode(', ');
+            $items[] = [
+                'id' => 'low_stock',
+                'priority' => 4,
+                'severity' => 'high',
+                'severity_label' => 'Alta',
+                'category' => 'Stock / Reposición',
+                'title' => "{$stock['low_stock_count']} insumo(s) en quiebre o bajo mínimo",
+                'detail' => $topLow ? "Afectados: {$topLow}." : 'Requiere orden de compra o tanda de producción.',
+                'impact' => "{$stock['low_stock_count']} ref.",
+                'action_label' => 'Ver inventario',
+                'to' => '/stock',
+            ];
+        }
+
+        if ($canLogistics && $routes['unassigned_pending_orders'] > 0) {
+            $items[] = [
+                'id' => 'unassigned_orders',
+                'priority' => 5,
+                'severity' => 'high',
+                'severity_label' => 'Alta',
+                'category' => 'Pedidos B2B',
+                'title' => "{$routes['unassigned_pending_orders']} pedido(s) B2B sin asignar a ruta",
+                'detail' => 'Pedidos confirmados en espera de consolidación por zona y conductor.',
+                'impact' => "{$routes['unassigned_pending_orders']} pedido(s)",
+                'action_label' => 'Consolidar rutas',
+                'to' => '/delivery',
+            ];
+        }
+
+        if ($canLogistics && ($cash['pending_cash_total'] > 0 || $cash['unreconciled_transfers_amount'] > 0)) {
+            $items[] = [
+                'id' => 'pending_cash_bank',
+                'priority' => 6,
+                'severity' => 'medium',
+                'severity_label' => 'Media',
+                'category' => 'Caja & Bancos',
+                'title' => "{$this->formatCop($cash['pending_cash_total'])} por arquear + {$this->formatCop($cash['unreconciled_transfers_amount'])} QR/Transf.",
+                'detail' => "{$cash['pending_groups_count']} turno(s) pendiente(s) de arqueo y {$cash['unreconciled_transfers_count']} transferencia(s) por conciliar.",
+                'impact' => $this->formatCop($cash['pending_cash_total'] + $cash['unreconciled_transfers_amount']),
+                'action_label' => 'Ir a arqueo',
+                'to' => '/delivery/cobro',
+            ];
+        }
+
+        if ($canLeakage && $m['leakages_total'] > 0) {
+            $items[] = [
+                'id' => 'economic_leakages',
+                'priority' => 7,
+                'severity' => $m['leakages_total'] > 500000 ? 'high' : 'medium',
+                'severity_label' => $m['leakages_total'] > 500000 ? 'Alta' : 'Media',
+                'category' => 'Fugas / Mermas',
+                'title' => "Fugas operativas acumuladas por {$this->formatCop($m['leakages_total'])}",
+                'detail' => "Incluye mermas piso ({$this->formatCop($m['floor_waste_cost'])}), tandas WIP ({$this->formatCop($m['production_variance_cost'])}) y devoluciones ({$this->formatCop($m['returns_refund_cost'])}).",
+                'impact' => $this->formatCop($m['leakages_total']),
+                'action_label' => 'Auditar mermas',
+                'to' => $role === User::ROLE_SUPERVISOR_PRODUCCION ? '/cost/mermas' : '/reports',
+            ];
+        }
+
+        if ($canIncidents && $routes['open_incidents_count'] > $routes['sos_alerts_count']) {
+            $otherInc = $routes['open_incidents_count'] - $routes['sos_alerts_count'];
+            $items[] = [
+                'id' => 'route_incidents',
+                'priority' => 8,
+                'severity' => 'medium',
+                'severity_label' => 'Media',
+                'category' => 'Novedades Ruta',
+                'title' => "{$otherInc} novedad(es) logística(s) abierta(s)",
+                'detail' => 'Incidencias operativas de entrega reportadas por conductores.',
+                'impact' => "{$otherInc} caso(s)",
+                'action_label' => 'Ver novedades',
+                'to' => '/delivery/incidencias',
+            ];
+        }
+
+        usort($items, fn ($a, $b) => $a['priority'] <=> $b['priority']);
+
+        return [
+            'count' => count($items),
+            'critical_count' => count(array_filter($items, fn ($i) => $i['severity'] === 'critical')),
+            'high_count' => count(array_filter($items, fn ($i) => $i['severity'] === 'high')),
+            'items' => $items,
+            'metrics' => $m,
+        ];
+    }
+
+    public function generateExecutiveReport(User $user, string $reportType = 'general'): array
+    {
+        $role = (string) $user->role;
+        $type = in_array($reportType, ['general', 'financiero', 'inventario_fefo', 'mermas_produccion', 'logistica_caja'], true)
+            ? $reportType
+            : 'general';
+
+        $m = $this->computeMoneyMetrics();
+        $dateTag = now()->format('Ymd_Hi');
+
+        if ($type === 'financiero') {
+            $moneyRep = $this->getMoneyAndLeakageReport($user);
+            $title = 'Reporte Ejecutivo Financiero, Flujo de Dinero y Fugas';
+            $headers = ['Concepto / Rubro', 'Bloque', 'Detalle Operativo', 'Monto COP', 'Participación'];
+            $rows = $moneyRep['rows'];
+            $kpis = [
+                ['label' => 'Ventas B2B conf.', 'value' => $this->formatCop($m['confirmed_sales'])],
+                ['label' => 'Por cobrar / conciliar', 'value' => $this->formatCop($m['pending_collection_total'])],
+                ['label' => 'Capital bodega + WIP', 'value' => $this->formatCop($m['committed_total'])],
+                ['label' => 'Fugas acumuladas', 'value' => $this->formatCop($m['leakages_total'])],
+            ];
+            $links = [
+                ['label' => 'Centro de Reportes', 'to' => '/reports'],
+                ['label' => 'Liquidación & Caja', 'to' => '/delivery/cobro'],
+            ];
+            $summary = "Reporte financiero generado: ventas B2B confirmadas {$this->formatCop($m['confirmed_sales'])}, cartera/recaudo por conciliar {$this->formatCop($m['pending_collection_total'])} y fugas por {$this->formatCop($m['leakages_total'])}.";
+        } elseif ($type === 'inventario_fefo') {
+            $title = 'Reporte de Inventario Valorizado, Quiebres y Matriz FEFO';
+            $headers = ['Tipo', 'Código / Lote', 'Insumo / Producto', 'Saldo / Mínimo', 'Vencimiento / Estado', 'Valor COP'];
+            $rows = [];
+            foreach ($m['_fefo']['batches'] as $b) {
+                $rows[] = [
+                    'Lote FEFO',
+                    $b['batch_code'],
+                    $b['ingredient_name'],
+                    $this->formatQuantityText($b['quantity'], 'weight', $b['unit']),
+                    ($b['expiration_date'] ?? '—') . ' · ' . $b['risk_label'],
+                    $this->formatCop($b['value_cop']),
+                ];
+            }
+            foreach ($m['_stock']['low_stock_items'] as $low) {
+                $rows[] = [
+                    'Bajo mínimo',
+                    $low['sku'] ?? 'SIN-SKU',
+                    $low['name'],
+                    $this->formatQuantityText($low['available'], 'weight', $low['unit']) . ' / mín ' . $this->formatQuantityText($low['min_stock'], 'weight', $low['unit']),
+                    'Déficit: ' . $this->formatQuantityText($low['deficit'], 'weight', $low['unit']),
+                    $this->formatCop(0),
+                ];
+            }
+            $kpis = [
+                ['label' => 'Inventario apto', 'value' => $this->formatCop($m['apt_inventory_value'])],
+                ['label' => 'Bajo mínimo', 'value' => (string) $m['_stock']['low_stock_count']],
+                ['label' => 'Lotes alerta FEFO', 'value' => (string) $m['_fefo']['total_batches']],
+                ['label' => 'Cuarentena / Venc.', 'value' => $this->formatCop($m['quarantine_expired_value'])],
+            ];
+            $links = [
+                ['label' => 'Control de Stock & Lotes', 'to' => '/stock'],
+                ['label' => 'Matriz FEFO', 'to' => '/stock/alertas'],
+                ['label' => 'Centro de Reportes', 'to' => '/reports'],
+            ];
+            $summary = "Reporte de bodega generado: capital apto {$this->formatCop($m['apt_inventory_value'])}, {$m['_stock']['low_stock_count']} artículo(s) bajo mínimo y {$m['_fefo']['total_batches']} lote(s) en vigilancia FEFO.";
+        } elseif ($type === 'mermas_produccion') {
+            $waste = $this->getWasteAndProductionReport();
+            $title = 'Reporte de Mermas en Planta y Rendimiento de Tandas WIP';
+            $headers = ['Origen', 'Código / SKU', 'Detalle', 'Cantidad Merma', 'Impacto Económico', 'Fecha'];
+            $rows = array_map(fn ($r) => [
+                $r['source'],
+                $r['code'],
+                $r['detail'],
+                $this->formatQuantityText($r['waste_qty'], 'weight', $r['unit']),
+                $this->formatCop($r['impact_cop']),
+                $r['date'] ?? '—',
+            ], $waste['records']);
+            $kpis = [
+                ['label' => 'Mermas en piso', 'value' => $this->formatCop($m['floor_waste_cost'])],
+                ['label' => 'Sobrecosto WIP', 'value' => $this->formatCop($m['production_variance_cost'])],
+                ['label' => 'Merma física WIP', 'value' => number_format($waste['physical_waste_kg'], 2, ',', '.') . ' kg'],
+                ['label' => 'Merma invisible WIP', 'value' => number_format($waste['invisible_waste_kg'], 2, ',', '.') . ' kg'],
+            ];
+            $links = [
+                ['label' => 'P&G y Cierres', 'to' => '/cost/cierre'],
+                ['label' => 'Registro de Mermas', 'to' => '/cost/mermas'],
+                ['label' => 'Centro de Reportes', 'to' => '/reports'],
+            ];
+            $summary = "Reporte de planta generado: mermas de piso por {$this->formatCop($m['floor_waste_cost'])} y desviación WIP acumulada de {$this->formatCop($m['production_variance_cost'])}.";
+        } elseif ($type === 'logistica_caja') {
+            $title = 'Reporte de Despachos B2B, Rutas y Recaudo en Calle';
+            $headers = ['Tipo', 'Código / Conductor', 'Zona / Detalle', 'Estado / Pedidos', 'Efectivo / Monto', 'Digital QR'];
+            $rows = [];
+            foreach ($m['_routes']['routes'] as $r) {
+                $rows[] = [
+                    'Ruta',
+                    $r['route_code'] . ' (' . $r['driver_name'] . ')',
+                    $r['delivery_zone'],
+                    "{$r['status_label']} ({$r['delivered_stops']}/{$r['total_stops']})",
+                    $this->formatCop($r['amount']),
+                    '—',
+                ];
+            }
+            foreach ($m['_cash']['pending_groups'] as $g) {
+                $rows[] = [
+                    'Arqueo pendiente',
+                    $g['route_code'] . ' (' . $g['driver_name'] . ')',
+                    $g['delivery_zone'],
+                    $g['orders_count'] . ' pedido(s)',
+                    $this->formatCop($g['expected_cash']),
+                    $this->formatCop($g['digital_total']),
+                ];
+            }
+            $kpis = [
+                ['label' => 'Rutas en curso', 'value' => (string) $m['_routes']['active_routes_count']],
+                ['label' => 'Pedidos sin ruta', 'value' => (string) $m['_routes']['unassigned_pending_orders']],
+                ['label' => 'Efectivo por arquear', 'value' => $this->formatCop($m['pending_cash_total'])],
+                ['label' => 'QR sin conciliar', 'value' => $this->formatCop($m['unreconciled_transfers_amount'])],
+            ];
+            $links = [
+                ['label' => 'Despachos & Rutas', 'to' => '/delivery'],
+                ['label' => 'Liquidación & Caja', 'to' => '/delivery/cobro'],
+                ['label' => 'S.O.S. y Novedades', 'to' => '/delivery/incidencias'],
+            ];
+            $summary = "Reporte logístico generado: {$m['_routes']['active_routes_count']} ruta(s) activas, {$m['_routes']['unassigned_pending_orders']} pedido(s) sin asignar y {$this->formatCop($m['pending_cash_total'])} en efectivo por arquear.";
+        } else {
+            // Consolidado general adaptado por rol RBAC
+            $title = 'Reporte Consolidado Gerencial de Planta y Finanzas';
+            $headers = ['Bloque', 'Indicador Clave', 'Estado Actual / Conteo', 'Valor COP', 'Observación'];
+            $rows = [];
+            if (in_array($role, [User::ROLE_ADMINISTRADOR, User::ROLE_CONTADOR], true)) {
+                $rows[] = ['Finanzas', 'Ventas B2B confirmadas', 'Pedidos entregados o pagados', $this->formatCop($m['confirmed_sales']), 'Ingreso comercial acumulado'];
+                $rows[] = ['Finanzas', 'Efectivo en calle + QR pendiente', "{$m['_cash']['pending_groups_count']} turno(s) · {$m['_cash']['unreconciled_transfers_count']} QR", $this->formatCop($m['pending_cash_total'] + $m['unreconciled_transfers_amount']), 'Pendiente de cierre/conciliación'];
+                $rows[] = ['Finanzas', 'Cartera crédito abierta', 'Pedidos crédito por cobrar', $this->formatCop($m['open_credit_receivables']), 'Saldo pendiente'];
+            }
+            $rows[] = ['Bodega & FEFO', 'Inventario apto valorizado', "{$m['_stock']['active_batches_count']} lote(s) · {$m['_stock']['low_stock_count']} bajo mín.", $this->formatCop($m['apt_inventory_value']), 'Stock disponible en cava y secos'];
+            $rows[] = ['Bodega & FEFO', 'Lotes en riesgo FEFO / bloqueo', "{$m['_fefo']['total_batches']} lote(s) alerta", $this->formatCop($m['_fefo']['value_at_risk']), "{$m['_fefo']['expired_count']} venc. · {$m['_fefo']['quarantined_count']} cuar."];
+            if (in_array($role, [User::ROLE_ADMINISTRADOR, User::ROLE_SUPERVISOR_PRODUCCION, User::ROLE_CONTADOR], true)) {
+                $rows[] = ['Producción', 'Tandas WIP activas & OC pendientes', "{$m['wip_orders_count']} WIP · {$m['pending_po_count']} OC", $this->formatCop($m['wip_production_value'] + $m['pending_purchases_value']), 'Capital comprometido en planta'];
+                $rows[] = ['Fugas Planta', 'Mermas piso + sobrecosto tandas', 'FloorWaste + desviación BOM', $this->formatCop($m['floor_waste_cost'] + $m['production_variance_cost']), 'Pérdida directa en proceso'];
+            }
+            if (in_array($role, [User::ROLE_ADMINISTRADOR, User::ROLE_SUPERVISOR_LOGISTICO, User::ROLE_CONTADOR], true)) {
+                $rows[] = ['Logística B2B', 'Operación de rutas y novedades', "{$m['_routes']['active_routes_count']} activas · {$m['_routes']['unassigned_pending_orders']} sin ruta", $this->formatCop($m['active_orders_value']), "{$m['_routes']['open_incidents_count']} novedad(es) · {$m['_routes']['sos_alerts_count']} S.O.S."];
+                $rows[] = ['Logística B2B', 'Devoluciones en entrega', 'Reintegros registrados', $this->formatCop($m['returns_refund_cost']), 'Impacto en entregas'];
+            }
+
+            $kpis = in_array($role, [User::ROLE_ADMINISTRADOR, User::ROLE_CONTADOR], true)
+                ? [
+                    ['label' => 'Ventas B2B conf.', 'value' => $this->formatCop($m['confirmed_sales'])],
+                    ['label' => 'Capital comprometido', 'value' => $this->formatCop($m['committed_total'])],
+                    ['label' => 'Fugas acumuladas', 'value' => $this->formatCop($m['leakages_total'])],
+                    ['label' => 'Alertas FEFO', 'value' => (string) $m['_fefo']['total_batches']],
+                ]
+                : [
+                    ['label' => 'Inventario apto', 'value' => $this->formatCop($m['apt_inventory_value'])],
+                    ['label' => 'Alertas FEFO', 'value' => (string) $m['_fefo']['total_batches']],
+                    ['label' => 'Bajo mínimo', 'value' => (string) $m['_stock']['low_stock_count']],
+                    ['label' => 'Rutas activas', 'value' => (string) $m['_routes']['active_routes_count']],
+                ];
+
+            $links = [
+                ['label' => 'Centro de Reportes', 'to' => '/reports'],
+                ['label' => 'Stock & FEFO', 'to' => '/stock'],
+                ['label' => 'P&G y Cierres', 'to' => '/cost/cierre'],
+                ['label' => 'Liquidación & Caja', 'to' => '/delivery/cobro'],
+            ];
+            $summary = "Reporte consolidado general ({$user->role_label}) listo para descarga CSV con indicadores reales de planta, inventario FEFO, rutas y flujo de dinero.";
+        }
+
+        $downloadable = $this->buildDownloadableReportPayload("reporte_{$type}_{$dateTag}", $title, $headers, $rows);
+
+        return [
+            'report_type' => $type,
+            'title' => $title,
+            'summary' => $summary,
+            'kpis' => $kpis,
+            'table' => [
+                'title' => $title,
+                'headers' => $headers,
+                'rows' => array_slice($rows, 0, 15),
+            ],
+            'downloadable_report' => $downloadable,
+            'links' => $links,
+        ];
+    }
+
+    private function runMoneyAndLeakageAgent(User $user): array
+    {
+        $report = $this->getMoneyAndLeakageReport($user);
+        $m = $report['metrics'];
+        $title = 'Radiografía del Flujo de Dinero y Fugas Operativas (COP)';
+        $headers = ['Concepto / Rubro', 'Bloque', 'Detalle Operativo', 'Monto COP', 'Participación'];
+
+        $fallbackReply = "Radiografía financiera en tiempo real: hay {$this->formatCop($m['confirmed_sales'])} en ventas B2B confirmadas, {$this->formatCop($m['pending_collection_total'])} por recaudar/conciliar, {$this->formatCop($m['committed_total'])} comprometidos en bodega, compras y WIP, y {$this->formatCop($m['leakages_total'])} en fugas acumuladas ({$report['leakage_vs_sales_pct']}% s/ ventas). Principal fuga: {$report['top_leak_name']} ({$this->formatCop($report['top_leak_value'])}).";
+
+        return [
+            'agent' => 'Finanzas & Flujo de Caja',
+            'sub_agent_id' => 'finanzas_caja',
+            'fallback_reply' => $fallbackReply,
+            'proposed_action' => null,
+            'insights' => [
+                'kpis' => [
+                    ['label' => 'Ventas B2B conf.', 'value' => $this->formatCop($m['confirmed_sales'])],
+                    ['label' => 'Por cobrar / conciliar', 'value' => $this->formatCop($m['pending_collection_total'])],
+                    ['label' => 'Invertido bodega/WIP', 'value' => $this->formatCop($m['committed_total'])],
+                    ['label' => 'Fugas acumuladas', 'value' => $this->formatCop($m['leakages_total'])],
+                ],
+                'table' => [
+                    'title' => $title,
+                    'headers' => $headers,
+                    'rows' => $report['rows'],
+                ],
+                'downloadable_report' => $this->buildDownloadableReportPayload('flujo_dinero_fugas', $title, $headers, $report['rows']),
+                'links' => [
+                    ['label' => 'Liquidación & Arqueo Caja', 'to' => '/delivery/cobro'],
+                    ['label' => 'P&G y Cierres', 'to' => '/cost/cierre'],
+                    ['label' => 'Centro de Reportes', 'to' => '/reports'],
+                ],
+            ],
+        ];
+    }
+
+    private function runCriticalPointsMapAgent(User $user): array
+    {
+        $map = $this->getPlantCriticalPointsMap($user);
+        $items = $map['items'];
+        $title = 'Mapa Priorizado de Puntos Críticos de Planta y Logística';
+        $headers = ['Prioridad', 'Área', 'Hallazgo Crítico', 'Impacto', 'Detalle Operativo'];
+
+        $rows = array_map(fn ($item) => [
+            $item['severity_label'],
+            $item['category'],
+            $item['title'],
+            $item['impact'],
+            $item['detail'],
+        ], $items);
+
+        $fallbackReply = count($items) > 0
+            ? "Mapa de puntos críticos ({$user->role_label}): detecté " . count($items) . " frente(s) prioritario(s) ({$map['critical_count']} crítico(s), {$map['high_count']} de prioridad alta). El foco principal es: {$items[0]['title']} — {$items[0]['detail']}"
+            : "Estado óptimo para {$user->role_label}: no hay lotes vencidos/en cuarentena, quiebres de stock ni alertas S.O.S. abiertas.";
+
+        return [
+            'agent' => 'Centro de Mando Integral',
+            'sub_agent_id' => 'centro_mando',
+            'fallback_reply' => $fallbackReply,
+            'proposed_action' => null,
+            'insights' => [
+                'kpis' => [
+                    ['label' => 'Puntos detectados', 'value' => (string) $map['count']],
+                    ['label' => 'Nivel crítico', 'value' => (string) $map['critical_count']],
+                    ['label' => 'Prioridad alta', 'value' => (string) $map['high_count']],
+                    ['label' => 'Alertas FEFO', 'value' => (string) $map['metrics']['_fefo']['total_batches']],
+                ],
+                'table' => ! empty($rows) ? [
+                    'title' => $title,
+                    'headers' => $headers,
+                    'rows' => $rows,
+                ] : null,
+                'downloadable_report' => ! empty($rows)
+                    ? $this->buildDownloadableReportPayload('puntos_criticos_planta', $title, $headers, $rows)
+                    : null,
+                'links' => $this->defaultLinksForRole((string) $user->role),
+            ],
+        ];
+    }
+
+    private function runExecutiveReportAgent(User $user, string $message): array
+    {
+        $norm = $this->normalizeText($message);
+        $reportType = $this->resolveExecutiveReportType($norm);
+        $role = (string) $user->role;
+
+        if (! $this->roleAllowsReportType($role, $reportType)) {
+            $roleScope = $this->describeRoleScope($role);
+            return [
+                'agent' => 'Orquestador General',
+                'sub_agent_id' => 'orchestrator',
+                'fallback_reply' => "Tu rol actual ({$user->role_label}) no tiene autorización para generar el subreporte «{$reportType}». Puedes generar el reporte general o consultar: {$roleScope}.",
+                'proposed_action' => null,
+                'insights' => [
+                    'kpis' => [],
+                    'table' => null,
+                    'links' => $this->defaultLinksForRole($role),
+                ],
+            ];
+        }
+
+        $report = $this->generateExecutiveReport($user, $reportType);
+
+        return [
+            'agent' => 'Centro de Mando Integral',
+            'sub_agent_id' => 'centro_mando',
+            'fallback_reply' => $report['summary'] . ' Usa el botón «Descargar Reporte (.csv)» para exportar los datos reales en hoja de cálculo.',
+            'proposed_action' => null,
+            'insights' => [
+                'kpis' => $report['kpis'],
+                'table' => $report['table'],
+                'downloadable_report' => $report['downloadable_report'],
+                'links' => $report['links'],
+            ],
+        ];
+    }
+
+    private function buildDownloadableReportPayload(string $slug, string $title, array $headers, array $rows): array
+    {
+        $cleanSlug = preg_replace('/[^a-z0-9_]+/', '_', strtolower($slug));
+        return [
+            'filename' => "micromaster_{$cleanSlug}_" . now()->format('Ymd_Hi') . '.csv',
+            'title' => $title,
+            'generated_at' => now()->format('Y-m-d H:i'),
+            'headers' => array_values($headers),
+            'rows' => array_values($rows),
+            'row_count' => count($rows),
+        ];
+    }
+
+    private function resolveExecutiveReportType(string $norm): string
+    {
+        if (preg_match('/\b(financier[ao]s?|finanzas|dinero|caja|fugas?|recaudo|banco|cartera)\b/u', $norm)) {
+            return 'financiero';
+        }
+        if (preg_match('/\b(fefo|inventario|stock|lotes?|caducidad|bodega)\b/u', $norm)) {
+            return 'inventario_fefo';
+        }
+        if (preg_match('/\b(merma|mermas|desperdicios?|produccion|wip|tandas?)\b/u', $norm)) {
+            return 'mermas_produccion';
+        }
+        if (preg_match('/\b(logistic[ao]s?|rutas?|despachos?|entregas?|b2b)\b/u', $norm)) {
+            return 'logistica_caja';
+        }
+        return 'general';
+    }
+
+    private function roleAllowsReportType(string $role, string $reportType): bool
+    {
+        if (in_array($role, [User::ROLE_ADMINISTRADOR, User::ROLE_CONTADOR], true)) {
+            return true;
+        }
+        if ($role === User::ROLE_SUPERVISOR_LOGISTICO) {
+            return in_array($reportType, ['general', 'inventario_fefo', 'logistica_caja'], true);
+        }
+        if ($role === User::ROLE_SUPERVISOR_PRODUCCION) {
+            return in_array($reportType, ['general', 'inventario_fefo', 'mermas_produccion'], true);
+        }
+        return false;
+    }
+
     private function runExecutiveOverviewAgent(User $user): array
     {
         $role = (string) $user->role;
 
         if ($role === User::ROLE_SUPERVISOR_PRODUCCION) {
-            return $this->runFefoRiskAgent('7 días');
+            return $this->runCriticalPointsMapAgent($user);
         }
 
         if ($role === User::ROLE_CONTADOR) {
-            return $this->runCashAndBankAgent();
+            return $this->runMoneyAndLeakageAgent($user);
         }
 
         if ($role === User::ROLE_SUPERVISOR_LOGISTICO) {
-            return $this->runRoutesAndDeliveriesAgent();
+            return $this->runCriticalPointsMapAgent($user);
         }
 
-        // ADMINISTRADOR: resumen transversal real de planta, rutas y caja
-        $stock = $this->getStockSummary();
-        $fefo = $this->getFefoRiskList(7);
-        $routes = $this->getRoutesAndDeliveriesSummary();
-        $cash = $this->getCashAndBankSummary();
-
-        $fallbackReply = "Panorama general de planta Popayán: inventario apto valorizado en {$this->formatCop($stock['apt_value'])} ({$fefo['total_batches']} lote(s) con alerta FEFO/cuarentena), {$routes['active_routes_count']} ruta(s) en curso con {$routes['unassigned_pending_orders']} pedido(s) sin asignar, y {$this->formatCop($cash['pending_cash_total'])} en efectivo pendiente de arqueo.";
-
-        return [
-            'agent' => 'Orquestador General',
-            'sub_agent_id' => 'orchestrator',
-            'fallback_reply' => $fallbackReply,
-            'proposed_action' => null,
-            'insights' => [
-                'kpis' => [
-                    ['label' => 'Inventario apto', 'value' => $this->formatCop($stock['apt_value'])],
-                    ['label' => 'Alertas FEFO (7d)', 'value' => (string) $fefo['total_batches']],
-                    ['label' => 'Rutas en curso', 'value' => (string) $routes['active_routes_count']],
-                    ['label' => 'Efectivo por arquear', 'value' => $this->formatCop($cash['pending_cash_total'])],
-                ],
-                'table' => null,
-                'links' => $this->defaultLinksForRole($role),
-            ],
-        ];
+        return $this->runCriticalPointsMapAgent($user);
     }
 
     // =========================================================================
@@ -1383,6 +2173,16 @@ class MicroMasterAgentService
 
     private function classifyInternalIntent(string $norm, ?string $contextModule = null): string
     {
+        if (preg_match('/\b(genera|generar|exporta|exportar|descarga|descargar|prepara|preparar|armar|hacer)\b.*\b(reporte|informe|csv|resumen\s+ejecutivo|consolidado)\b/u', $norm)
+            || preg_match('/\b(reporte\s+(?:general|ejecutivo|financiero|completo|integral)|informe\s+integral|descargar\s+reporte)\b/u', $norm)) {
+            return 'executive_report';
+        }
+        if (preg_match('/\b(en\s+que\s+se\s+(?:va|esta\s+yendo|gasta)\s+la\s+plata|donde\s+esta\s+(?:el\s+dinero|la\s+plata)|flujo\s+de\s+dinero|flujo\s+de\s+caja|fugas?\s+de\s+dinero|fugas?\s+(?:economicas?|operativas?)|radiografia\s+del\s+dinero|en\s+que\s+se\s+pierde|perdidas?\s+economicas?)\b/u', $norm)) {
+            return 'money_leakage';
+        }
+        if (preg_match('/\b(puntos?\s+criticos?|punto\s+critico|estado\s+de\s+(?:la\s+)?planta|como\s+esta\s+la\s+planta|diagnostico\s+(?:de\s+)?planta|cuellos?\s+de\s+botella|prioridades?\s+(?:de\s+)?hoy|que\s+(?:es\s+)?urgente|alertas?\s+criticas?|mapa\s+critico)\b/u', $norm)) {
+            return 'critical_map';
+        }
         if (preg_match('/\b(consolida|consolidar|pendientes?\s+por\s+zona|asignar\s+ruta|pedidos?\s+sin\s+ruta)\b/u', $norm)) {
             return 'zone_consolidate';
         }
@@ -1430,14 +2230,14 @@ class MicroMasterAgentService
 
         $allowed = match ($role) {
             User::ROLE_SUPERVISOR_LOGISTICO => [
-                'overview', 'fefo_risk', 'stock_summary', 'routes_deliveries',
+                'overview', 'critical_map', 'executive_report', 'fefo_risk', 'stock_summary', 'routes_deliveries',
                 'zone_consolidate', 'cash_bank', 'b2b_catalog',
             ],
             User::ROLE_SUPERVISOR_PRODUCCION => [
-                'overview', 'fefo_risk', 'stock_summary', 'production_scale', 'waste_report',
+                'overview', 'critical_map', 'executive_report', 'fefo_risk', 'stock_summary', 'production_scale', 'waste_report',
             ],
             User::ROLE_CONTADOR => [
-                'overview', 'fefo_risk', 'stock_summary', 'waste_report', 'cash_bank', 'b2b_catalog',
+                'overview', 'money_leakage', 'critical_map', 'executive_report', 'fefo_risk', 'stock_summary', 'waste_report', 'cash_bank', 'b2b_catalog',
             ],
             default => [],
         };
@@ -1448,10 +2248,10 @@ class MicroMasterAgentService
     private function describeRoleScope(string $role): string
     {
         return match ($role) {
-            User::ROLE_ADMINISTRADOR => 'Acceso total: Planta & FEFO, Producción BOM, Logística & Rutas, Finanzas & Caja',
-            User::ROLE_SUPERVISOR_LOGISTICO => 'Inventario FEFO, Pedidos B2B, Consolidación de Zonas, Rutas y Arqueo de Caja',
-            User::ROLE_SUPERVISOR_PRODUCCION => 'Matriz FEFO, Stock de Insumos, Simulación de Tandas BOM y Reporte de Mermas',
-            User::ROLE_CONTADOR => 'Valorización de Inventario, Impacto Económico de Mermas, Arqueos de Caja y Conciliación Bancaria',
+            User::ROLE_ADMINISTRADOR => 'Acceso total: Centro de Mando, Planta & FEFO, Producción BOM, Logística & Rutas, Finanzas & Flujo de Caja',
+            User::ROLE_SUPERVISOR_LOGISTICO => 'Puntos Críticos de Ruta, Inventario FEFO, Pedidos B2B, Consolidación de Zonas, Arqueo de Caja y Reportes Logísticos',
+            User::ROLE_SUPERVISOR_PRODUCCION => 'Puntos Críticos de Planta, Matriz FEFO, Stock de Insumos, Simulación BOM, Mermas y Reportes de Producción',
+            User::ROLE_CONTADOR => 'Radiografía de Dinero y Fugas, Valorización de Inventario, Impacto de Mermas, Arqueos, Conciliación y Reportes Ejecutivos',
             default => 'Acceso restringido',
         };
     }
@@ -1462,19 +2262,23 @@ class MicroMasterAgentService
             User::ROLE_SUPERVISOR_PRODUCCION => [
                 ['label' => 'Iniciar Tanda WIP', 'to' => '/cost/tandas'],
                 ['label' => 'Matriz FEFO', 'to' => '/stock/alertas'],
+                ['label' => 'Mermas Planta', 'to' => '/cost/mermas'],
             ],
             User::ROLE_CONTADOR => [
                 ['label' => 'Liquidación & Caja', 'to' => '/delivery/cobro'],
-                ['label' => 'Conciliación Bancaria', 'to' => '/reports/pedidos'],
+                ['label' => 'P&G y Cierres', 'to' => '/cost/cierre'],
+                ['label' => 'Centro de Reportes', 'to' => '/reports'],
             ],
             User::ROLE_SUPERVISOR_LOGISTICO => [
                 ['label' => 'Despachos & Rutas', 'to' => '/delivery'],
+                ['label' => 'S.O.S. y Novedades', 'to' => '/delivery/incidencias'],
                 ['label' => 'Pedidos B2B', 'to' => '/orders'],
             ],
             default => [
                 ['label' => 'Stock & Lotes FEFO', 'to' => '/stock'],
                 ['label' => 'Despachos & Rutas', 'to' => '/delivery'],
-                ['label' => 'Liquidación & Caja', 'to' => '/delivery/cobro'],
+                ['label' => 'P&G y Cierres', 'to' => '/cost/cierre'],
+                ['label' => 'Centro de Reportes', 'to' => '/reports'],
             ],
         };
     }

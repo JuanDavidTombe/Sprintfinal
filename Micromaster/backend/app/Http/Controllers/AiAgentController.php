@@ -37,7 +37,40 @@ class AiAgentController extends Controller
      * Endpoint protegido con Sanctum para el Copiloto Operativo Multi-Agente en frontend/.
      * Aplica validación estricta de usuario activo y filtro RBAC por rol web.
      */
+    public function internalCopilotBriefing(Request $request)
+    {
+        $guard = $this->guardWebCopilotUser($request);
+        if (! ($guard instanceof User)) {
+            return $guard;
+        }
+
+        return response()->json($this->agentService->buildAutomaticBriefing($guard));
+    }
+
     public function internalCopilotChat(Request $request)
+    {
+        $guard = $this->guardWebCopilotUser($request);
+        if (! ($guard instanceof User)) {
+            return $guard;
+        }
+
+        $data = $request->validate([
+            'message' => 'required|string|min:1|max:1200',
+            'context_module' => 'nullable|string|max:60',
+            'history' => 'nullable|array|max:20',
+        ]);
+
+        $response = $this->agentService->handleInternalCopilotChat(
+            $guard,
+            trim((string) $data['message']),
+            ! empty($data['context_module']) ? trim((string) $data['context_module']) : null,
+            $data['history'] ?? []
+        );
+
+        return response()->json($response);
+    }
+
+    private function guardWebCopilotUser(Request $request): User|\Illuminate\Http\JsonResponse
     {
         $user = $request->user();
 
@@ -55,19 +88,6 @@ class AiAgentController extends Controller
             ], 403);
         }
 
-        $data = $request->validate([
-            'message' => 'required|string|min:1|max:1200',
-            'context_module' => 'nullable|string|max:60',
-            'history' => 'nullable|array|max:20',
-        ]);
-
-        $response = $this->agentService->handleInternalCopilotChat(
-            $user,
-            trim((string) $data['message']),
-            ! empty($data['context_module']) ? trim((string) $data['context_module']) : null,
-            $data['history'] ?? []
-        );
-
-        return response()->json($response);
+        return $user;
     }
 }

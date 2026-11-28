@@ -232,6 +232,7 @@ export const admin = {
 };
 
 export const aiCopilot = {
+  briefing: () => api.get('/ai/copilot/briefing'),
   chat: (payload) => api.post('/ai/copilot', payload),
 };
 

@@ -42,6 +42,10 @@ Route::post('/b2b/assistant', [AiAgentController::class, 'publicB2bChat'])
     ->middleware('throttle:40,1')
     ->name('api.v1.b2b.assistant');
 
+Route::get('/ai/copilot/briefing', [AiAgentController::class, 'internalCopilotBriefing'])
+    ->middleware(['auth:sanctum', 'throttle:60,1'])
+    ->name('api.v1.ai.copilot.briefing');
+
 Route::post('/ai/copilot', [AiAgentController::class, 'internalCopilotChat'])
     ->middleware(['auth:sanctum', 'throttle:40,1'])
     ->name('api.v1.ai.copilot');
